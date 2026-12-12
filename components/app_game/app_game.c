@@ -79,9 +79,8 @@ struct app_game {
     int32_t idle_ms;
     float tilt_x, tilt_y;        /* Latest sample, g. */
     float tilt_zero_x, tilt_zero_y;
-    float pad_x, pad_y;          /* Stick, -1..1, screen axes (y down). */
-    bool pad_a, pad_start;       /* Held in the last connected sample, for press edges. */
-    bool pad_linked;             /* The previous sample was connected. */
+    float pad_x, pad_y;          /* Steering stick, -1..1, screen axes (y down). */
+    bool pad_steers;             /* A connected joystick owns the steering this tick. */
 };
 
 static uint32_t rng_next(app_game_handle_t g)
@@ -257,7 +256,7 @@ static float tilt_axis(float offset_g)
 static void steer_boat(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
-    const bool pad = w->pad_enabled && w->pad_status == APP_GAME_PAD_CONNECTED;
+    const bool pad = w->pad_enabled && g->pad_steers;
     if (g->pointer_down && !g->press_latched) {
         /* Touch wins: a damped spring toward the finger. */
         const float ax = STEER_STIFFNESS * ((float)g->pointer_x - w->boat.x);
@@ -548,8 +547,9 @@ void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
     game->world.pad_enabled = enabled;
     if (!enabled) {
         game->world.pad_status = APP_GAME_PAD_OFF;
+        memset(game->world.pad_slot, 0, sizeof(game->world.pad_slot));
         game->pad_x = game->pad_y = 0.0f;
-        game->pad_a = game->pad_start = game->pad_linked = false;
+        game->pad_steers = false;
     }
 }
 
@@ -570,30 +570,31 @@ static void pad_buttons(app_game_handle_t game, bool a_pressed, bool start_press
     }
 }
 
-void app_game_set_pad(app_game_handle_t game, const app_game_pad_t *pad)
+/* The receiver reports each press once (also one that came and went between
+ * two ticks) and never reports a held button as a new press after a silence,
+ * so presses are used as they come. */
+void app_game_set_pads(app_game_handle_t game, const app_game_pads_t *pads)
 {
-    if (!game || !pad || !game->world.pad_enabled) {
+    if (!game || !pads || !game->world.pad_enabled) {
         return;
     }
-    game->world.pad_status = pad->status;
-    const bool connected = pad->status == APP_GAME_PAD_CONNECTED;
-    game->pad_x = connected ? pad->x : 0.0f;
-    game->pad_y = connected ? -pad->y : 0.0f;   /* Stick up moves the boat up the screen. */
-    if (!connected) {
-        /* Keep the held state: a button still held when the link comes back
-         * is not a new press. */
-        game->pad_linked = false;
-        return;
+    app_game_world_t *w = &game->world;
+    w->pad_status = pads->radio;
+    for (int i = 0; i < APP_GAME_PLAYERS; ++i) {
+        w->pad_slot[i] = pads->slot[i].status;
     }
-    /* Press events from the receiver are authoritative (they also catch a press
-     * that came and went between two samples). A held-state edge only counts
-     * while the link is continuous. */
-    const bool a_edge = pad->a_pressed || (game->pad_linked && pad->a && !game->pad_a);
-    const bool start_edge = pad->start_pressed || (game->pad_linked && pad->start && !game->pad_start);
-    pad_buttons(game, a_edge, start_edge);
-    game->pad_a = pad->a;
-    game->pad_start = pad->start;
-    game->pad_linked = true;
+    const app_game_pad_t *p1 = &pads->slot[0];
+    game->pad_steers = p1->status == APP_GAME_SLOT_CONNECTED;
+    game->pad_x = game->pad_steers ? p1->x : 0.0f;
+    game->pad_y = game->pad_steers ? -p1->y : 0.0f;   /* Stick up moves the boat up the screen. */
+    if (game->pad_steers) {
+        pad_buttons(game, p1->a_pressed, p1->start_pressed);
+    }
+}
+
+bool app_game_join_open(const app_game_world_t *w)
+{
+    return w && (w->paused || w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER);
 }
 
 void app_game_update(app_game_handle_t game)

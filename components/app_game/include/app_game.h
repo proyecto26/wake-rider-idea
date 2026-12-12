@@ -71,25 +71,37 @@ enum {
     APP_GAME_MENU_QUIT_Y = 324,
 };
 
-/** Link state of an external controller (the Virtual Joystick Idea). */
+/** Radio state of the joystick receiver (the Virtual Joystick Idea). */
 typedef enum {
     APP_GAME_PAD_OFF = 0,     /**< PAD setting off; the radio is not listening. */
     APP_GAME_PAD_STARTING,    /**< The radio is coming up. */
-    APP_GAME_PAD_WAITING,     /**< Listening, no controller heard recently. */
-    APP_GAME_PAD_CONNECTED,   /**< Packets arriving from one controller. */
+    APP_GAME_PAD_WAITING,     /**< Listening; the slots report what is heard. */
     APP_GAME_PAD_NO_RADIO,    /**< The radio failed to start. */
 } app_game_pad_status_t;
 
-/** Latest controller sample, already decoded by the caller. */
+/** One player slot of the receiver. Slot 0 is P1, slot 1 is P2. */
+typedef enum {
+    APP_GAME_SLOT_EMPTY = 0,      /**< Nobody joined this slot. */
+    APP_GAME_SLOT_CONNECTED,      /**< Its joystick's packets are arriving. */
+    APP_GAME_SLOT_RECONNECTING,   /**< Its joystick went silent; the slot waits for it. */
+} app_game_slot_status_t;
+
+enum { APP_GAME_PLAYERS = 2 };
+
+/** One player's sample for this tick, already decoded by the caller. */
 typedef struct {
-    app_game_pad_status_t status;
-    float x;                  /**< Stick X, -1..1, right positive. */
+    app_game_slot_status_t status;
+    float x;                  /**< Stick X, -1..1, right positive; 0 unless connected. */
     float y;                  /**< Stick Y, -1..1, up positive (screen y is inverted). */
-    bool a;                   /**< A button held. */
-    bool start;               /**< START button held. */
-    bool a_pressed;           /**< A went down since the last sample, even if already released. */
+    bool a_pressed;           /**< A went down since the last tick, even if already released. */
     bool start_pressed;       /**< Same for START. */
 } app_game_pad_t;
+
+/** Every slot, read once per tick. */
+typedef struct {
+    app_game_pad_status_t radio;
+    app_game_pad_t slot[APP_GAME_PLAYERS];
+} app_game_pads_t;
 
 typedef struct {
     float x;      /**< Pixels; anchor is the waterline contact point. */
@@ -120,7 +132,8 @@ typedef struct {
     bool skier_visible;
     bool tilt_enabled;          /**< Tilt steers when no finger or controller is used. */
     bool pad_enabled;           /**< PAD setting: listen for an external controller. */
-    app_game_pad_status_t pad_status;
+    app_game_pad_status_t pad_status;   /**< Radio state. */
+    app_game_slot_status_t pad_slot[APP_GAME_PLAYERS];  /**< P1, P2. */
     app_game_point_t boat;      /**< Boat stern tow point. */
     app_game_point_t skier;     /**< Skier hands (rope end). */
     float water_top;            /**< First lane's top edge in pixels. */
@@ -152,10 +165,14 @@ void app_game_set_pointer(app_game_handle_t handle, int32_t x, int32_t y, bool p
 void app_game_set_tilt(app_game_handle_t handle, float x_g, float y_g);
 /** Enable or disable tilt steering; the title and pause menus also toggle it. */
 void app_game_set_tilt_enabled(app_game_handle_t handle, bool enabled);
-/** Report the latest controller sample. While PAD is on and the controller is
- * connected, its stick steers the boat (a finger still wins), A starts or
- * resumes and START pauses or resumes. NULL handle or pad is a no-op. */
-void app_game_set_pad(app_game_handle_t handle, const app_game_pad_t *pad);
+/** Report every joystick slot once per tick, before app_game_update() and also
+ * while paused. While PAD is on and P1 is connected, P1's stick steers the boat
+ * (a finger still wins), A starts or resumes and START pauses or resumes.
+ * NULL handle or pads is a no-op. */
+void app_game_set_pads(app_game_handle_t handle, const app_game_pads_t *pads);
+/** True while the receiver should let joysticks join: the title, the pause
+ * menu and the game over card. NULL world returns false. */
+bool app_game_join_open(const app_game_world_t *world);
 /** Turn the PAD setting on or off; the title and pause menus also toggle it. */
 void app_game_set_pad_enabled(app_game_handle_t handle, bool enabled);
 /** Advance one fixed tick unless paused. NULL is a no-op; no rendering. */

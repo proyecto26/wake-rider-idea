@@ -46,9 +46,12 @@ static int test_run_to_game_over(void)
     return 0;
 }
 
-static app_game_pad_t pad(app_game_pad_status_t status, float x, float y, bool a, bool start)
+/* Only P1 joined: one connected slot with this stick and these presses. */
+static app_game_pads_t solo(app_game_slot_status_t status, float x, float y, bool a_pressed, bool start_pressed)
 {
-    return (app_game_pad_t) {status, x, y, a, start, false, false};
+    app_game_pads_t p = {.radio = APP_GAME_PAD_WAITING};
+    p.slot[0] = (app_game_pad_t) {status, x, y, a_pressed, start_pressed};
+    return p;
 }
 
 static int test_joystick(void)
@@ -57,123 +60,90 @@ static int test_joystick(void)
     CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
     const app_game_world_t *w = app_game_world(g);
     CHECK(!w->pad_enabled);
-    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, true, false);
-    app_game_set_pad(g, &p);
+    CHECK(app_game_join_open(w));
+    app_game_pads_t p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, true, false);
+    app_game_set_pads(g, &p);
     CHECK(w->phase == APP_GAME_PHASE_MENU);            /* PAD off: ignored. */
 
     /* The title's PAD toggle turns it on; A starts a run on press. */
     tap(g, APP_GAME_PAD_BUTTON_X + 10, APP_GAME_TILT_BUTTON_Y + 10);
     CHECK(w->pad_enabled && w->phase == APP_GAME_PHASE_MENU);
-    p.a_pressed = true;                                /* The receiver reports the first press. */
-    app_game_set_pad(g, &p);
-    p.a_pressed = false;
-    CHECK(w->phase == APP_GAME_PHASE_INTRO && w->pad_status == APP_GAME_PAD_CONNECTED);
+    app_game_set_pads(g, &p);
+    CHECK(w->phase == APP_GAME_PHASE_INTRO && w->pad_status == APP_GAME_PAD_WAITING);
+    CHECK(w->pad_slot[0] == APP_GAME_SLOT_CONNECTED && w->pad_slot[1] == APP_GAME_SLOT_EMPTY);
+    CHECK(!app_game_join_open(w));                     /* Joining closes during a run. */
     run_while(g, APP_GAME_PHASE_INTRO, 30 * 5);
     CHECK(w->phase == APP_GAME_PHASE_PLAY);
 
     /* Stick right and up: the boat moves right and up the screen, beating tilt. */
     app_game_set_tilt(g, 0.45f, 0.45f);
     const float x0 = w->boat.x, y0 = w->boat.y;
-    p = pad(APP_GAME_PAD_CONNECTED, 1.0f, 1.0f, true, false);
+    p = solo(APP_GAME_SLOT_CONNECTED, 1.0f, 1.0f, false, false);
     for (int i = 0; i < 10; ++i) {
-        app_game_set_pad(g, &p);
+        app_game_set_pads(g, &p);
         app_game_update(g);
     }
     CHECK(w->boat.x > x0 + 20.0f && w->boat.y < y0 - 20.0f);
 
     /* Stick down moves the boat down the screen. */
     const float y1 = w->boat.y;
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, -1.0f, true, false);
+    p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, -1.0f, false, false);
     for (int i = 0; i < 15; ++i) {
-        app_game_set_pad(g, &p);
+        app_game_set_pads(g, &p);
         app_game_update(g);
     }
     CHECK(w->boat.y > y1 + 20.0f);
 
     /* A finger beats the stick. */
-    p = pad(APP_GAME_PAD_CONNECTED, 1.0f, 0.0f, false, false);
+    p = solo(APP_GAME_SLOT_CONNECTED, 1.0f, 0.0f, false, false);
     for (int i = 0; i < 40; ++i) {
         app_game_set_pointer(g, 150, 300, true);
-        app_game_set_pad(g, &p);
+        app_game_set_pads(g, &p);
         app_game_update(g);
     }
     CHECK(w->boat.x < 200.0f);
     app_game_set_pointer(g, 150, 300, false);
 
-    /* START pauses on press; holding it changes nothing; pressing again resumes. */
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, true);
-    app_game_set_pad(g, &p);
+    /* START pauses on press; a tick without a press changes nothing; the next press resumes. */
+    p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, false, true);
+    app_game_set_pads(g, &p);
+    CHECK(w->paused && app_game_join_open(w));
+    const app_game_pads_t idle = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, false, false);
+    app_game_set_pads(g, &idle);
     CHECK(w->paused);
-    app_game_set_pad(g, &p);
-    CHECK(w->paused);
-    p.start = false;
-    app_game_set_pad(g, &p);
-    p.start = true;
-    app_game_set_pad(g, &p);
+    app_game_set_pads(g, &p);
     CHECK(!w->paused);
 
-    /* A START press that came and went between two samples still pauses, once;
-     * an A press in the same way resumes. */
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, false);
-    p.start_pressed = true;
-    app_game_set_pad(g, &p);
+    /* An A press resumes from pause too. */
+    app_game_set_pads(g, &p);
     CHECK(w->paused);
-    p.start_pressed = false;
-    app_game_set_pad(g, &p);
-    CHECK(w->paused);
-    p.a_pressed = true;
-    app_game_set_pad(g, &p);
+    p = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, true, false);
+    app_game_set_pads(g, &p);
     CHECK(!w->paused);
 
     /* Silence: the stick no longer steers and tilt takes over again. */
     app_game_set_tilt(g, 0.45f, 0.9f);                 /* Resume re-levelled at (0.45, 0.45). */
     const float y2 = w->boat.y;
-    p = pad(APP_GAME_PAD_WAITING, 0.0f, 1.0f, false, false);
+    p = solo(APP_GAME_SLOT_RECONNECTING, 0.0f, 0.0f, false, false);
     for (int i = 0; i < 15; ++i) {
-        app_game_set_pad(g, &p);
+        app_game_set_pads(g, &p);
         app_game_update(g);
     }
-    CHECK(w->pad_status == APP_GAME_PAD_WAITING);
+    CHECK(w->pad_slot[0] == APP_GAME_SLOT_RECONNECTING);
     CHECK(w->boat.y > y2 + 10.0f);                     /* Tilt toward the player moves down. */
 
     /* The pause menu's PAD entry turns it off. */
     tap(g, APP_GAME_PAUSE_BUTTON_X + 10, APP_GAME_PAUSE_BUTTON_Y + 10);
     CHECK(w->paused);
     app_game_set_pointer(g, 240, APP_GAME_MENU_PAD_Y + 10, true);
-    CHECK(!w->pad_enabled && w->pad_status == APP_GAME_PAD_OFF);
+    CHECK(!w->pad_enabled && w->pad_status == APP_GAME_PAD_OFF && w->pad_slot[0] == APP_GAME_SLOT_EMPTY);
     app_game_destroy(&g);
     return 0;
 }
 
-/* A held START across a link timeout must not act twice. */
-static int test_reconnect_is_not_a_press(void)
+static app_game_pads_t start_press(void)
 {
-    app_game_handle_t g = NULL;
-    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
-    const app_game_world_t *w = app_game_world(g);
-    app_game_set_pad_enabled(g, true);
-    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, false);
-    p.a_pressed = true;
-    app_game_set_pad(g, &p);                           /* A starts a run. */
-    CHECK(w->phase == APP_GAME_PHASE_INTRO);
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, true);
-    p.start_pressed = true;
-    app_game_set_pad(g, &p);
-    CHECK(w->paused);
-    p = pad(APP_GAME_PAD_WAITING, 0.0f, 0.0f, false, false);  /* Link drops, START still held. */
-    app_game_set_pad(g, &p);
-    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, true);
-    app_game_set_pad(g, &p);                           /* Back, held, no press event. */
-    CHECK(w->paused);
-    app_game_destroy(&g);
-    return 0;
-}
-
-static app_game_pad_t start_press(void)
-{
-    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, false);
-    p.start_pressed = true;
-    return p;
+    return solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, false, true);
 }
 
 /* START pauses during the intro; the boat and the tick freeze, and resuming
@@ -189,8 +159,8 @@ static int test_pause_during_intro(void)
         app_game_update(g);
     }
     CHECK(w->phase == APP_GAME_PHASE_INTRO);
-    const app_game_pad_t p = start_press();
-    app_game_set_pad(g, &p);
+    const app_game_pads_t p = start_press();
+    app_game_set_pads(g, &p);
     CHECK(w->paused);
     const uint32_t tick = w->tick;
     const float x = w->boat.x;
@@ -198,7 +168,7 @@ static int test_pause_during_intro(void)
         app_game_update(g);                            /* Five paused seconds. */
     }
     CHECK(w->tick == tick && w->phase == APP_GAME_PHASE_INTRO && w->boat.x == x);
-    app_game_set_pad(g, &p);                           /* START again resumes. */
+    app_game_set_pads(g, &p);                           /* START again resumes. */
     CHECK(!w->paused);
     run_while(g, APP_GAME_PHASE_INTRO, 30 * 5);
     CHECK(w->phase == APP_GAME_PHASE_PLAY);
@@ -219,8 +189,8 @@ static int test_pause_during_crash(void)
         app_game_update(g);                            /* Nobody steers: an aimed hazard hits. */
     }
     CHECK(w->phase == APP_GAME_PHASE_CRASH && w->lives == 2);
-    const app_game_pad_t p = start_press();
-    app_game_set_pad(g, &p);
+    const app_game_pads_t p = start_press();
+    app_game_set_pads(g, &p);
     CHECK(w->paused);
     const uint32_t tick = w->tick;
     const float x = w->boat.x;
@@ -228,7 +198,7 @@ static int test_pause_during_crash(void)
         app_game_update(g);
     }
     CHECK(w->tick == tick && w->phase == APP_GAME_PHASE_CRASH && w->boat.x == x && !w->skier_visible);
-    app_game_set_pad(g, &p);
+    app_game_set_pads(g, &p);
     CHECK(!w->paused);
     run_while(g, APP_GAME_PHASE_CRASH, 30 * 5);
     CHECK(w->phase == APP_GAME_PHASE_INTRO && w->skier_visible && w->lives == 2);
@@ -238,7 +208,7 @@ static int test_pause_during_crash(void)
 
 int main(void)
 {
-    if (test_run_to_game_over() || test_joystick() || test_reconnect_is_not_a_press() ||
+    if (test_run_to_game_over() || test_joystick() ||
             test_pause_during_intro() || test_pause_during_crash()) {
         return 1;
     }

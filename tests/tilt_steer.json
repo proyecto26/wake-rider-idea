@@ -1,11 +1,12 @@
 {
+  "checkpoints": [{"frames": 200, "expect": {"phase": "play", "lives": 3, "score": 576, "boat_x": 440, "boat_y": 96}}],
   "events": [
     {"frame": 0, "type": "imu", "x": 0.0, "y": 0.0, "z": 1.0},
     {"frame": 3, "type": "tap", "track_id": 0, "x": 150, "y": 272},
     {"frame": 6, "type": "tap", "track_id": 0, "x": 150, "y": 272},
     {"frame": 9, "type": "tap", "track_id": 0, "x": 240, "y": 400},
-    {"frame": 60, "type": "imu", "x": 0.35, "y": 0.30, "z": 0.9},
-    {"frame": 110, "type": "imu", "x": -0.35, "y": -0.30, "z": 0.9},
+    {"frame": 60, "type": "imu", "x": 0.35, "y": 0.3, "z": 0.9},
+    {"frame": 110, "type": "imu", "x": -0.35, "y": -0.3, "z": 0.9},
     {"frame": 160, "type": "imu", "x": 0.0, "y": 0.0, "z": 1.0}
   ]
 }

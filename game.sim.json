@@ -5,6 +5,8 @@
     "components/app_game/app_game.c",
     "components/app_game_runtime/app_game_runtime.c",
     "components/app_game_runtime/game_view.c",
-    "components/app_pad_rx/pad_rx_host.c"
+    "components/pad_rx/pad_rx_host.c",
+    "components/pad_rx/pad_rx_core.c",
+    "components/app_pad/pad_packet.c"
   ]
 }

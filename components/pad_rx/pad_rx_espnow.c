@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-/* ESP-NOW receiver for Virtual Joystick packets (v1, Wi-Fi channel 1).
+/* ESP-NOW backend of the multi-slot receiver (packet v1, Wi-Fi channel 1).
  *
- * Threads: pad_rx_set_enabled/pad_rx_read run on the game loop; the radio
+ * Threads: pad_rx_set_enabled/pad_rx_set_join_open/pad_rx_read_slots run on
+ * the game loop; the radio
  * comes up in a one-shot low-priority task so the game never waits on it; the
  * receive callback runs in the Wi-Fi task. Shared state lives in s_rx and is
  * guarded by s_lock (a spinlock: every critical section is a few copies).
@@ -12,7 +13,8 @@
  * borrowed; if the Wi-Fi driver or ESP-NOW is already initialized by someone
  * else, the receiver refuses (NO_RADIO) instead of reconfiguring it. Only what
  * this file created is released when a later step fails. NVS is never erased.
- * Packet acceptance lives in pad_rx_core.c, which the Host tests exercise. */
+ * Packet acceptance and the slot rules live in pad_rx_core.c, which the Host
+ * tests exercise; this file only adds the radio, the lock and the clock. */
 #include <string.h>
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -39,7 +41,7 @@ static struct {
     bool start_requested;
     /* Shared, under s_lock. */
     bool enabled;
-    pad_rx_status_t radio;      /* OFF, STARTING, WAITING (= radio up) or NO_RADIO. */
+    pad_rx_radio_t radio;       /* OFF, STARTING, WAITING (= radio up) or NO_RADIO. */
     pad_rx_core_t core;
 } s_rx;
 
@@ -177,18 +179,20 @@ void pad_rx_set_enabled(bool enabled)
     }
 }
 
-pad_rx_state_t pad_rx_read(void)
+void pad_rx_set_join_open(bool open)
 {
-    pad_rx_state_t out = {0};
     const int64_t now = esp_timer_get_time();
     portENTER_CRITICAL(&s_lock);
-    if (!s_rx.enabled) {
-        out.status = PAD_RX_OFF;
-    } else if (s_rx.radio != PAD_RX_WAITING) {
-        out.status = s_rx.radio;               /* STARTING or NO_RADIO. */
-    } else {
-        out = pad_rx_core_read(&s_rx.core, now);
-    }
+    pad_rx_core_set_join_open(&s_rx.core, open, now);
     portEXIT_CRITICAL(&s_lock);
-    return out;
+}
+
+pad_rx_radio_t pad_rx_read_slots(pad_rx_slot_t out[PAD_RX_MAX_SLOTS])
+{
+    const int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&s_lock);
+    const pad_rx_radio_t radio = !s_rx.enabled ? PAD_RX_OFF : s_rx.radio;
+    pad_rx_core_read(&s_rx.core, now, out);
+    portEXIT_CRITICAL(&s_lock);
+    return radio;
 }
