@@ -80,7 +80,8 @@ struct app_game {
     float tilt_x, tilt_y;        /* Latest sample, g. */
     float tilt_zero_x, tilt_zero_y;
     float pad_x, pad_y;          /* Stick, -1..1, screen axes (y down). */
-    bool pad_a, pad_start;       /* Held last sample, for press edges. */
+    bool pad_a, pad_start;       /* Held in the last connected sample, for press edges. */
+    bool pad_linked;             /* The previous sample was connected. */
 };
 
 static uint32_t rng_next(app_game_handle_t g)
@@ -548,7 +549,7 @@ void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
     if (!enabled) {
         game->world.pad_status = APP_GAME_PAD_OFF;
         game->pad_x = game->pad_y = 0.0f;
-        game->pad_a = game->pad_start = false;
+        game->pad_a = game->pad_start = game->pad_linked = false;
     }
 }
 
@@ -576,15 +577,23 @@ void app_game_set_pad(app_game_handle_t game, const app_game_pad_t *pad)
     }
     game->world.pad_status = pad->status;
     const bool connected = pad->status == APP_GAME_PAD_CONNECTED;
-    const bool a = connected && pad->a, start = connected && pad->start;
     game->pad_x = connected ? pad->x : 0.0f;
     game->pad_y = connected ? -pad->y : 0.0f;   /* Stick up moves the boat up the screen. */
-    /* A press that came and went between two samples still counts once. */
-    const bool a_edge = connected && (pad->a_pressed || (a && !game->pad_a));
-    const bool start_edge = connected && (pad->start_pressed || (start && !game->pad_start));
+    if (!connected) {
+        /* Keep the held state: a button still held when the link comes back
+         * is not a new press. */
+        game->pad_linked = false;
+        return;
+    }
+    /* Press events from the receiver are authoritative (they also catch a press
+     * that came and went between two samples). A held-state edge only counts
+     * while the link is continuous. */
+    const bool a_edge = pad->a_pressed || (game->pad_linked && pad->a && !game->pad_a);
+    const bool start_edge = pad->start_pressed || (game->pad_linked && pad->start && !game->pad_start);
     pad_buttons(game, a_edge, start_edge);
-    game->pad_a = a;
-    game->pad_start = start;
+    game->pad_a = pad->a;
+    game->pad_start = pad->start;
+    game->pad_linked = true;
 }
 
 void app_game_update(app_game_handle_t game)

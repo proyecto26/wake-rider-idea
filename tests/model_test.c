@@ -64,7 +64,9 @@ static int test_joystick(void)
     /* The title's PAD toggle turns it on; A starts a run on press. */
     tap(g, APP_GAME_PAD_BUTTON_X + 10, APP_GAME_TILT_BUTTON_Y + 10);
     CHECK(w->pad_enabled && w->phase == APP_GAME_PHASE_MENU);
+    p.a_pressed = true;                                /* The receiver reports the first press. */
     app_game_set_pad(g, &p);
+    p.a_pressed = false;
     CHECK(w->phase == APP_GAME_PHASE_INTRO && w->pad_status == APP_GAME_PAD_CONNECTED);
     run_while(g, APP_GAME_PHASE_INTRO, 30 * 5);
     CHECK(w->phase == APP_GAME_PHASE_PLAY);
@@ -143,9 +145,101 @@ static int test_joystick(void)
     return 0;
 }
 
+/* A held START across a link timeout must not act twice. */
+static int test_reconnect_is_not_a_press(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, false);
+    p.a_pressed = true;
+    app_game_set_pad(g, &p);                           /* A starts a run. */
+    CHECK(w->phase == APP_GAME_PHASE_INTRO);
+    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, true);
+    p.start_pressed = true;
+    app_game_set_pad(g, &p);
+    CHECK(w->paused);
+    p = pad(APP_GAME_PAD_WAITING, 0.0f, 0.0f, false, false);  /* Link drops, START still held. */
+    app_game_set_pad(g, &p);
+    p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, true);
+    app_game_set_pad(g, &p);                           /* Back, held, no press event. */
+    CHECK(w->paused);
+    app_game_destroy(&g);
+    return 0;
+}
+
+static app_game_pad_t start_press(void)
+{
+    app_game_pad_t p = pad(APP_GAME_PAD_CONNECTED, 0.0f, 0.0f, false, false);
+    p.start_pressed = true;
+    return p;
+}
+
+/* START pauses during the intro; the boat and the tick freeze, and resuming
+ * finishes the intro into play. */
+static int test_pause_during_intro(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    tap(g, 240, 420);
+    for (int i = 0; i < 10; ++i) {
+        app_game_update(g);
+    }
+    CHECK(w->phase == APP_GAME_PHASE_INTRO);
+    const app_game_pad_t p = start_press();
+    app_game_set_pad(g, &p);
+    CHECK(w->paused);
+    const uint32_t tick = w->tick;
+    const float x = w->boat.x;
+    for (int i = 0; i < 30 * 5; ++i) {
+        app_game_update(g);                            /* Five paused seconds. */
+    }
+    CHECK(w->tick == tick && w->phase == APP_GAME_PHASE_INTRO && w->boat.x == x);
+    app_game_set_pad(g, &p);                           /* START again resumes. */
+    CHECK(!w->paused);
+    run_while(g, APP_GAME_PHASE_INTRO, 30 * 5);
+    CHECK(w->phase == APP_GAME_PHASE_PLAY);
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* START pauses during a crash; the boat speeding off and the tick freeze, and
+ * resuming lets the boat leave and tow the skier back in. */
+static int test_pause_during_crash(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    tap(g, 240, 420);
+    for (int i = 0; i < 30 * 300 && w->phase != APP_GAME_PHASE_CRASH; ++i) {
+        app_game_update(g);                            /* Nobody steers: an aimed hazard hits. */
+    }
+    CHECK(w->phase == APP_GAME_PHASE_CRASH && w->lives == 2);
+    const app_game_pad_t p = start_press();
+    app_game_set_pad(g, &p);
+    CHECK(w->paused);
+    const uint32_t tick = w->tick;
+    const float x = w->boat.x;
+    for (int i = 0; i < 30 * 5; ++i) {
+        app_game_update(g);
+    }
+    CHECK(w->tick == tick && w->phase == APP_GAME_PHASE_CRASH && w->boat.x == x && !w->skier_visible);
+    app_game_set_pad(g, &p);
+    CHECK(!w->paused);
+    run_while(g, APP_GAME_PHASE_CRASH, 30 * 5);
+    CHECK(w->phase == APP_GAME_PHASE_INTRO && w->skier_visible && w->lives == 2);
+    app_game_destroy(&g);
+    return 0;
+}
+
 int main(void)
 {
-    if (test_run_to_game_over() || test_joystick()) {
+    if (test_run_to_game_over() || test_joystick() || test_reconnect_is_not_a_press() ||
+            test_pause_during_intro() || test_pause_during_crash()) {
         return 1;
     }
     printf("ok\n");
