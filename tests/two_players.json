@@ -1,0 +1,17 @@
+{
+  "pad_rx_script": "tests/pad_rx_scripts/two_players.txt",
+  "checkpoints": [
+    {"frames": 10, "expect": {"phase": "menu", "p1": "connected", "p2": "connected", "steer_player": 1, "hop_player": 2}},
+    {"frames": 16, "expect": {"phase": "intro", "hopping": false}},
+    {"frames": 125, "expect": {"phase": "play", "hopping": false, "hop_player": 2}},
+    {"frames": 346, "expect": {"phase": "play", "hopping": true, "hops_cleared": 1, "lives": 3}},
+    {"frames": 420, "expect": {"p2": "reconnecting", "hop_player": 2, "steer_player": 1}},
+    {"frames": 460, "expect": {"p2": "reconnecting", "hop_player": 1, "steer_player": 1}},
+    {"frames": 500, "expect": {"p2": "connected", "hop_player": 2, "lives": 3}},
+    {"frames": 650, "expect": {"p1": "reconnecting", "steer_player": 2, "hop_player": 2, "boat_y": 220}},
+    {"frames": 720, "expect": {"p1": "connected", "p2": "connected", "steer_player": 1, "hop_player": 2}}
+  ],
+  "events": [
+    {"frame": 2, "type": "tap", "track_id": 0, "x": 330, "y": 270}
+  ]
+}

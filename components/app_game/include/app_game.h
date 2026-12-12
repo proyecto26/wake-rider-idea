@@ -96,7 +96,11 @@ typedef enum {
     APP_GAME_SLOT_RECONNECTING,   /**< Its joystick went silent; the slot waits for it. */
 } app_game_slot_status_t;
 
-enum { APP_GAME_PLAYERS = 2 };
+enum {
+    APP_GAME_PLAYERS = 2,
+    APP_GAME_HANDOVER_MS = 1000,  /**< A role passes to the other player after this much silence. */
+    APP_GAME_JOIN_NOTICE_MS = 2500,
+};
 
 /** One player's sample for this tick, already decoded by the caller. */
 typedef struct {
@@ -152,6 +156,10 @@ typedef struct {
     bool pad_enabled;           /**< PAD setting: listen for an external controller. */
     app_game_pad_status_t pad_status;   /**< Radio state. */
     app_game_slot_status_t pad_slot[APP_GAME_PLAYERS];  /**< P1, P2. */
+    uint8_t steer_player;       /**< Player whose stick steers now: 1, 2, or 0 for none. */
+    uint8_t hop_player;         /**< Player whose A hops now: 1, 2, or 0 for none. */
+    uint8_t joined_player;      /**< Player who just joined, shown while join_notice > 0; else 0. */
+    float join_notice;          /**< 1 when a player joins, falling to 0 over APP_GAME_JOIN_NOTICE_MS. */
     app_game_point_t boat;      /**< Boat stern tow point. */
     app_game_point_t skier;     /**< Skier hands (rope end), on the water. */
     bool hopping;               /**< The skier is in the air. */
@@ -189,11 +197,15 @@ void app_game_set_tilt(app_game_handle_t handle, float x_g, float y_g);
 /** Enable or disable tilt steering; the title and pause menus also toggle it. */
 void app_game_set_tilt_enabled(app_game_handle_t handle, bool enabled);
 /** Report every joystick slot once per tick, before app_game_update() and also
- * while paused. While PAD is on and P1 is connected, P1's stick steers the boat
- * (a finger still wins), A starts or resumes on a card or in the pause menu,
- * A hops during play, and START pauses or resumes. Presses are resolved
- * against the phase at the start of the tick, so the A press that starts or
- * resumes never also hops. NULL handle or pads is a no-op. */
+ * while paused. Ignored while PAD is off. Roles: P1's stick steers the boat (a
+ * finger still wins, and a joystick beats tilt) and P2's A makes the skier
+ * hop. With only P1, or once P2 has been silent for APP_GAME_HANDOVER_MS,
+ * P1's A hops; once P1 has been silent that long, P2's stick steers. A slot
+ * that doesn't steer never touches the steering. Shared buttons: A from any
+ * player starts a run on a card or resumes from pause, START from any player
+ * pauses or resumes, at most once per tick. Presses are resolved against the
+ * phase at the start of the tick, so a press that starts or resumes never
+ * also hops. NULL handle or pads is a no-op. */
 void app_game_set_pads(app_game_handle_t handle, const app_game_pads_t *pads);
 /** True while the receiver should let joysticks join: the title, the pause
  * menu and the game over card. NULL world returns false. */
