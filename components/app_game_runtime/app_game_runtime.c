@@ -4,6 +4,7 @@
 /* Engine Host accepts source lists, not component include paths. Reference only
  * the model's public header so these translation units work on both targets. */
 #include "../app_game/include/app_game.h"
+#include "../app_pad_rx/include/pad_rx.h"
 #include "private/game_config.h"
 #include "private/game_view.h"
 #include "raylib_lite_raylib.h"
@@ -60,9 +61,45 @@ static void input(void *value, const raylib_lite_game_input_v1_t *event)
     }
 }
 
+static app_game_pad_status_t pad_status(pad_rx_status_t status)
+{
+    switch (status) {
+    case PAD_RX_STARTING: return APP_GAME_PAD_STARTING;
+    case PAD_RX_WAITING: return APP_GAME_PAD_WAITING;
+    case PAD_RX_CONNECTED: return APP_GAME_PAD_CONNECTED;
+    case PAD_RX_NO_RADIO: return APP_GAME_PAD_NO_RADIO;
+    case PAD_RX_OFF:
+    default: return APP_GAME_PAD_OFF;
+    }
+}
+
+/* Follow the PAD setting and pass the latest controller sample to the model
+ * before each tick, so START can also resume a paused game. */
+static void sync_pad(app_game_handle_t game)
+{
+    const app_game_world_t *world = app_game_world(game);
+    if (!world) {
+        return;
+    }
+    pad_rx_set_enabled(world->pad_enabled);
+    const pad_rx_state_t rx = pad_rx_read();
+    const app_game_pad_t pad = {
+        .status = pad_status(rx.status),
+        .x = (float)rx.x / 32767.0f,
+        .y = (float)rx.y / 32767.0f,
+        .a = (rx.buttons & PAD_RX_BUTTON_A) != 0U,
+        .start = (rx.buttons & PAD_RX_BUTTON_START) != 0U,
+        .a_pressed = (rx.pressed & PAD_RX_BUTTON_A) != 0U,
+        .start_pressed = (rx.pressed & PAD_RX_BUTTON_START) != 0U,
+    };
+    app_game_set_pad(game, &pad);
+}
+
 static void update(void *value)
 {
-    app_game_update(((host_state_t *)value)->game);
+    host_state_t *state = value;
+    sync_pad(state->game);
+    app_game_update(state->game);
 }
 
 static int render(void *value)
@@ -106,6 +143,7 @@ static uint32_t state_hash(const void *value)
         hash = hash * 31U + (w->items[i].alive ? (uint32_t)(int32_t)w->items[i].pos.x : 0U);
     }
     hash = hash * 31U + w->tilt_enabled;
+    hash = hash * 31U + w->pad_enabled;
     return hash * 31U + w->paused;
 }
 
@@ -124,12 +162,13 @@ static int state_json(const void *value, char *output, size_t capacity)
     }
     int size = snprintf(output, capacity,
                         "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
-                        "\"best\":%lu,\"lives\":%u,\"tilt\":%s,\"items\":%d,\"skier_visible\":%s,"
+                        "\"best\":%lu,\"lives\":%u,\"tilt\":%s,\"pad\":%s,\"pad_status\":%d,\"items\":%d,\"skier_visible\":%s,"
                         "\"boat_x\":%d,\"boat_y\":%d,\"skier_x\":%d,\"skier_y\":%d,"
                         "\"state_hash\":\"%08lx\"}",
                         phase_name(w->phase), w->paused ? "true" : "false",
                         (unsigned long)w->tick, (unsigned long)w->score, (unsigned long)w->best,
-                        (unsigned)w->lives, w->tilt_enabled ? "true" : "false", items, w->skier_visible ? "true" : "false",
+                        (unsigned)w->lives, w->tilt_enabled ? "true" : "false",
+                        w->pad_enabled ? "true" : "false", (int)w->pad_status, items, w->skier_visible ? "true" : "false",
                         (int)w->boat.x, (int)w->boat.y, (int)w->skier.x, (int)w->skier.y,
                         (unsigned long)state_hash(value));
     return size < 0 || (size_t)size >= capacity ? -1 : size;

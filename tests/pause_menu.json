@@ -2,9 +2,9 @@
   "events": [
     {"frame": 2, "type": "tap", "track_id": 0, "x": 240, "y": 400},
     {"frame": 70, "type": "tap", "track_id": 0, "x": 390, "y": 28},
-    {"frame": 90, "type": "tap", "track_id": 0, "x": 240, "y": 264},
-    {"frame": 110, "type": "tap", "track_id": 0, "x": 240, "y": 204},
+    {"frame": 90, "type": "tap", "track_id": 0, "x": 240, "y": 230},
+    {"frame": 110, "type": "tap", "track_id": 0, "x": 240, "y": 172},
     {"frame": 150, "type": "tap", "track_id": 0, "x": 390, "y": 28},
-    {"frame": 170, "type": "tap", "track_id": 0, "x": 240, "y": 324}
+    {"frame": 170, "type": "tap", "track_id": 0, "x": 240, "y": 346}
   ]
 }
