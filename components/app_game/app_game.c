@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 /* Wake Rider rules: a boat tows a water-skier across scrolling lanes while
  * buoys, rocks and fins drift in from the right. Pure C, no rendering. */
 #include <math.h>
