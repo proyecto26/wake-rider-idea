@@ -11,8 +11,10 @@
 /* Title card and pause panel, centered on the 480 x 480 screen. */
 #define CARD_Y           90
 #define CARD_H           300
-#define PANEL_Y          120
-#define PANEL_H          240
+#define PANEL_Y          90
+#define PANEL_H          300
+/* Joystick indicator, left of the three life rings. */
+#define PAD_DOT_X        (APP_GAME_PAUSE_BUTTON_X - 18 - 3 * 22 - 4)
 
 static const Color SKY_TOP     = {16, 42, 74, 255};
 static const Color SEA_NEAR    = {18, 120, 168, 255};
@@ -34,6 +36,7 @@ static const Color FIN         = {96, 112, 128, 255};
 static const Color TEXT_MAIN   = {255, 255, 255, 255};
 static const Color TEXT_ACCENT = {255, 208, 64, 255};
 static const Color SHADE       = {0, 0, 0, 140};
+static const Color PAD_ON      = {80, 220, 120, 255};
 
 typedef enum { DRAW_ITEM, DRAW_BOAT, DRAW_SKIER } drawable_kind_t;
 
@@ -194,6 +197,10 @@ static void draw_hud(const app_game_world_t *w, int width)
         DrawRectangle(cx - 2, 22, 4, 4, HULL);
         DrawRectangle(cx - 2, 34, 4, 4, HULL);
     }
+    if (w->pad_enabled) {
+        const bool connected = w->pad_status == APP_GAME_PAD_CONNECTED;
+        DrawCircle(PAD_DOT_X, 30, 6.0f, connected ? PAD_ON : Fade(TEXT_MAIN, 0.3f));
+    }
     /* Pause button: two bars in a rounded chip. */
     const Rectangle chip = {(float)APP_GAME_PAUSE_BUTTON_X, (float)APP_GAME_PAUSE_BUTTON_Y,
                             (float)APP_GAME_PAUSE_BUTTON_W, (float)APP_GAME_PAUSE_BUTTON_H};
@@ -221,7 +228,30 @@ static void draw_pause_menu(const app_game_world_t *w, int width, int height)
     draw_menu_button(APP_GAME_MENU_RESUME_Y, "RESUME", TEXT_ACCENT, SKY_TOP);
     draw_menu_button(APP_GAME_MENU_TILT_Y, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
                      Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
+    draw_menu_button(APP_GAME_MENU_PAD_Y, w->pad_enabled ? "PAD: ON" : "PAD: OFF",
+                     Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
     draw_menu_button(APP_GAME_MENU_QUIT_Y, "QUIT TO MENU", Fade(HULL, 0.85f), TEXT_MAIN);
+}
+
+static void draw_toggle(int x, const char *label, bool on)
+{
+    const Rectangle r = {(float)x, (float)APP_GAME_TILT_BUTTON_Y,
+                         (float)APP_GAME_TILT_BUTTON_W, (float)APP_GAME_TILT_BUTTON_H};
+    DrawRectangleRounded(r, 0.5f, 8, on ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
+    DrawText(label, x + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
+             APP_GAME_TILT_BUTTON_Y + 8, 20, on ? SKY_TOP : TEXT_MAIN);
+}
+
+static const char *pad_status_text(app_game_pad_status_t status)
+{
+    switch (status) {
+    case APP_GAME_PAD_CONNECTED: return "Joystick connected";
+    case APP_GAME_PAD_NO_RADIO: return "Radio unavailable";
+    case APP_GAME_PAD_WAITING: return "Waiting for a joystick...";
+    case APP_GAME_PAD_STARTING: return "Starting radio...";
+    case APP_GAME_PAD_OFF:
+    default: return "";
+    }
 }
 
 static void draw_title_card(const app_game_world_t *w, int width, int height)
@@ -239,12 +269,12 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
     if (w->best > 0) {
         text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 136, 20, TEXT_ACCENT, width);
     }
-    const Rectangle toggle = {(float)APP_GAME_TILT_BUTTON_X, (float)APP_GAME_TILT_BUTTON_Y,
-                              (float)APP_GAME_TILT_BUTTON_W, (float)APP_GAME_TILT_BUTTON_H};
-    DrawRectangleRounded(toggle, 0.5f, 8, w->tilt_enabled ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
-    const char *label = w->tilt_enabled ? "TILT: ON" : "TILT: OFF";
-    DrawText(label, APP_GAME_TILT_BUTTON_X + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
-             APP_GAME_TILT_BUTTON_Y + 8, 20, w->tilt_enabled ? SKY_TOP : TEXT_MAIN);
+    draw_toggle(APP_GAME_TILT_BUTTON_X, w->tilt_enabled ? "TILT: ON" : "TILT: OFF", w->tilt_enabled);
+    draw_toggle(APP_GAME_PAD_BUTTON_X, w->pad_enabled ? "PAD: ON" : "PAD: OFF", w->pad_enabled);
+    if (w->pad_enabled) {
+        text_centered(pad_status_text(w->pad_status), CARD_Y + 208, 16,
+                      w->pad_status == APP_GAME_PAD_CONNECTED ? PAD_ON : TEXT_MAIN, width);
+    }
     if ((w->tick / 15U) % 2U == 0U) {
         text_centered(over ? "TAP TO RIDE AGAIN" : "TAP TO RIDE", CARD_Y + 244, 24, TEXT_MAIN, width);
     }
