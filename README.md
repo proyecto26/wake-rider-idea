@@ -1,97 +1,131 @@
 # Wake Rider
 
-An original arcade game for ESP-Mosaico: tilt the board or drag on the screen to steer a speedboat
-and keep the water-skier it tows clear of buoys, rocks and fins drifting in across
-six lanes. Lower lanes flow faster and score more. Three lives; hovering without
-steering for 1.5 s sends a hazard straight at the skier. All art is drawn with
-vector primitives at runtime, so the game ships no texture or font assets.
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![ESP-Mosaico](https://img.shields.io/badge/ESP--Mosaico-Idea-blueviolet)](https://mosaico.ai)
+[![Raylib Lite](https://img.shields.io/badge/Raylib_Lite-0.1.1-blue)](https://components.espressif.com/components/espressif2022/raylib-lite-engine)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-6.2-red)](https://github.com/espressif/esp-idf)
+[![Language: C](https://img.shields.io/badge/Language-C11-brightgreen)](#project-structure)
 
-Tilt uses the board's BMI270 accelerometer (50 Hz, in g). The pose held when a
-run starts counts as level; about 20 degrees reaches full speed, and a held finger
-always overrides tilt. The menu's TILT button turns it on or off (on by default).
-If an axis feels reversed, flip `TILT_SIGN_X` or `TILT_SIGN_Y` in `app_game.c`.
-`tests/tilt_steer.json` replays the toggle and tilt in each direction.
+<p align="center">
+  <img src="docs/wake_rider.gif" alt="Wake Rider gameplay: a speedboat tows a water-skier between buoys and rocks" width="360">
+</p>
 
-The pause button at the top right of the HUD opens a menu: RESUME (re-levels tilt
-to the current grip), TILT ON/OFF and QUIT TO MENU. Menu taps never steer the boat.
-`tests/pause_menu.json` replays the whole pause flow.
+**A water-ski arcade game for the ESP-Mosaico.** Steer a speedboat that tows a water-skier across six scrolling lanes, and keep the skier clear of buoys, rocks and shark fins. Drag with a finger or tilt the board. The lower lanes flow faster and score more, and three hits end the run.
 
-Phases: menu -> intro (boat tows the skier in) -> play -> crash (boat speeds off)
--> intro again, or game over after the last life. Tap to start or ride again.
-The obstacle RNG uses a fixed seed, so replays are deterministic.
+Everything is drawn with vector primitives at runtime, so the game ships no texture or font assets. Rules and drawing are plain C shared by the device firmware and the Host simulator.
 
-A recorded scenario exercises the full loop:
+---
 
-```sh
-python mosaico.py game sim --project projects/wake_rider --headless --frames 2400 \
-    --scenario projects/wake_rider/tests/steer_and_crash.json
-```
+## Quick Start
+
+### Requirements
+
+- An [ESP-Mosaico](https://mosaico.ai) board with Vibe Mode installed.
+- The esp-mosaico-vibe workspace with its utils and BSP submodules and ESP-IDF at the workspace's pinned commit. The project's CMake and quality hooks reference the workspace by relative path, so it has to live at `projects/wake_rider`.
+- A host C compiler and Pillow for the simulator.
+
+### Install
 
 From the workspace root:
 
-```sh
+```bash
+git clone https://github.com/proyecto26/wake-rider-idea.git projects/wake_rider
+
+# Play it in the browser simulator
 python mosaico.py game sim --project projects/wake_rider
-python mosaico.py game sim --project projects/wake_rider --headless --frames 120
-python mosaico.py game build --project projects/wake_rider
-python mosaico.py iris system-update --project projects/wake_rider
+
+# Build the System Update bundle and install it on the board
+python mosaico.py game build --project projects/wake_rider --target iris
+cd projects/wake_rider
+python ../../mosaico.py iris system-update --bundle <path printed by the build>
 ```
 
-Run `python mosaico.py recover` before first installation on a blank or unverified
-device. New applications, changed layouts or external resources use
-`iris system-update`. The immutable Vibe Mode partitions and OTA routing are
-already configured; the engine starts Iris and accepts the image after its first
-frame. USB High-Speed remains owned by Iris. Physical input/display behavior
-still requires device validation after Host checks.
+On a blank or unverified board run `python mosaico.py recover` first.
 
-To add an Iris UART link, run from the generated project directory with ESP-IDF
-activated:
+---
 
-```sh
-idf.py -B build-uart -D SDKCONFIG_DEFAULTS=sdkconfig.uart.defaults build
+## How to Play
+
+| Action | Control |
+|:-------|:--------|
+| Start a run | Tap **TAP TO RIDE** |
+| Steer | Hold a finger on the water (the boat follows just above it), or tilt the board |
+| Turn tilt on or off | **TILT** button on the title screen or in the pause menu |
+| Pause | Pause button at the top right |
+| Resume | **RESUME**, which also re-levels tilt to how you hold the board |
+
+The angle you hold the board at when a run starts counts as level, and about 20° of tilt reaches full speed. A finger on the screen always overrides tilt.
+
+### Rules
+
+- Only the skier collides. Buoys, rocks and fins drift in from the right, faster in the lower lanes.
+- Each tick scores the skier's lane number, so riding low scores more.
+- Cruising without steering for 1.5 s sends a hazard straight at the skier.
+- Three hits end the run. The best score is kept until the board restarts.
+
+---
+
+## Tests
+
+Recorded replays in the Host simulator, from the workspace root:
+
+```bash
+python mosaico.py game sim --project projects/wake_rider --headless --frames 2400 \
+    --scenario projects/wake_rider/tests/steer_and_crash.json
+python mosaico.py game sim --project projects/wake_rider --headless --frames 200 \
+    --scenario projects/wake_rider/tests/tilt_steer.json
+python mosaico.py game sim --project projects/wake_rider --headless --frames 200 \
+    --scenario projects/wake_rider/tests/pause_menu.json
 ```
 
-For USB Serial/JTAG, replace `uart` with `usj` in the build directory and overlay
-filename. The game CMake helper loads its base defaults before the selected
-overlay. These optional overlays retain the default transports. UART uses the
-UART0 console pins at 115200 baud. Separate build directories keep each generated
-`sdkconfig` independent; changing defaults does not override an existing config.
+The RNG uses a fixed seed, so the same inputs always produce the same run.
 
-- `components/app_game`: pure C state and gameplay rules, no graphics dependency.
-- `components/app_game_runtime`: Engine input/lifecycle adapter and JSON;
-  `game_view.c` draws a frame from the model's read-only world view.
-- `components/app_game_runtime/private/game_config.h`: identity, pixel dimensions
-  and tick frequency; never included by another component.
-- `main/game_entry.c`: selects the adapter for the unchanged Engine module ABI.
-- `game.sim.json`: explicit list of the same sources used by the Host module.
+---
 
-Dependencies flow `main -> app_game_runtime -> app_game`, with the Engine as a
-platform dependency of the runtime. The model never depends on its caller or on
-rendering. Public headers live under each component's `include/`; internal state
-and configuration stay private. Component READMEs document contracts and usage.
+## Project Structure
 
-Keep new application components cohesive and prefixed `app_`; keep dependencies
-acyclic and entry points limited to composition/startup. Exchange handles and
-value snapshots, never extern business globals or private structures. Keep public
-API comments within three lines; put detailed contracts in the component README
-and document units/ranges beside fields. Add an
-abstraction only when a concrete independent responsibility requires it.
-Third-party code retains upstream names. Pins and workspace overrides live in
-`main/idf_component.yml` and the root CMake configuration. Apply local patches in
-a dedicated dependency checkout selected by `override_path`; never edit
-`managed_components/` in place. The prefix hook checks naming;
-code review and behavior tests establish architectural and API correctness.
+```
+wake_rider/
+├── components/
+│   ├── app_game/                  # Rules: pure C, no Engine or display dependency
+│   │   ├── include/app_game.h     # Public API and read-only world view
+│   │   └── app_game.c
+│   └── app_game_runtime/          # Engine adapter: input, IMU, state JSON
+│       ├── app_game_runtime.c
+│       └── game_view.c            # Vector drawing of the sea, boat, skier and menus
+├── main/game_entry.c              # Selects the game module for the Engine
+├── tests/                         # Simulator replays
+├── docs/wake_rider.gif
+├── game.sim.json                  # Sources shared by the Host simulator and firmware
+├── LICENSE
+└── README.md
+```
 
-Git, editor and hook entry files stay at the root; format rules, project policy
-and hook setup instructions live in `tools/quality/`.
+---
 
-Host state exposes `phase`, `paused`, `tick`, `score`, `best`, `lives`, `items`,
-`skier_visible`, boat/skier positions and `state_hash` for automation. Any pointer
-track steers (single-touch game). Pause/resume/reset are wired for Host controls and
-replay; there are no gameplay keyboard bindings.
+## 💜 Sponsors
 
-Host needs a C compiler and Pillow, and uses the same C renderer as firmware.
-Firmware needs the pinned workspace ESP-IDF and initialized BSP and utils.
-The CLI downloads the pinned Engine tools and Registry runtime on demand, and
-prepares missing Board Manager code before compiling; no manual `idf.py bmgr`
-step is needed. Existing product Board configurations are checked and preserved.
-Before using any other Raylib API, check the engine's supported public headers.
+This project is free and open source. Sponsors help keep it maintained and growing.
+
+[**Become a Sponsor**](https://github.com/sponsors/proyecto26) | [Sponsorship Program](https://proyecto26.com/sponsors/)
+
+## 🤝 Contribution
+
+When contributing to this repository, please first discuss the change you wish to make via issue,
+email, or any other method with the owners of this repository before making a change.
+
+Contributions are what make the open-source community such an amazing place to learn, inspire, and create. Any contributions you make are **greatly appreciated** ❤️.
+
+You can learn more about how you can contribute to this project in the [contribution guide](https://github.com/proyecto26/.github/blob/master/CONTRIBUTING.md).
+
+## ⚖️ License
+
+This repository is available under the [MIT License](./LICENSE). Files generated from the ESP-Mosaico game template keep their `SPDX-License-Identifier: Apache-2.0` headers.
+
+## Happy vibe coding 💯
+
+Made with ❤️ by [Proyecto 26](https://proyecto26.com) - Changing the world with small contributions.
+
+One hand can accomplish great things, but many can take you into space and beyond! 🌌
+
+Together we do more, together we are more ❤️ <img width="150px" src="https://avatars0.githubusercontent.com/u/28855608?s=200&v=4" align="right">

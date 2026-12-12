@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
 /* Wake Rider drawing: vector primitives only, no texture assets. Everything is
  * read from the model's world view; nothing here changes game state. */
 #include <stdbool.h>
