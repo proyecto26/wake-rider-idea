@@ -62,6 +62,7 @@
 
 #define SPRAY_LIFETIME_S     0.5f
 #define SPRAY_PER_TICK       2
+#define POPUP_LIFETIME_S     0.8f
 
 struct app_game {
     app_game_config_t config;
@@ -81,6 +82,8 @@ struct app_game {
     float tilt_zero_x, tilt_zero_y;
     float pad_x, pad_y;          /* Steering stick, -1..1, screen axes (y down). */
     bool pad_steers;             /* A connected joystick owns the steering this tick. */
+    int32_t hop_ms;              /* Air time left; 0 on the water. */
+    int32_t hop_cooldown_ms;     /* Time until the next hop; counts after landing. */
 };
 
 static uint32_t rng_next(app_game_handle_t g)
@@ -120,6 +123,11 @@ static void place_skier_behind_boat(app_game_handle_t g)
     w->skier.x = w->boat.x - ROPE_LENGTH;
     w->skier.y = w->boat.y;
     g->skier_vy = 0.0f;
+    g->hop_ms = 0;
+    g->hop_cooldown_ms = 0;
+    w->hopping = false;
+    w->hop = 0.0f;
+    w->hop_cooldown = 0.0f;
 }
 
 static void begin_intro(app_game_handle_t g)
@@ -141,6 +149,7 @@ static void start_run(app_game_handle_t g)
         w->items[i].alive = false;
     }
     w->score = 0;
+    w->hops_cleared = 0;
     w->lives = START_LIVES;
     g->spawn_min_ms = SPAWN_MIN_MS;
     g->spawn_max_ms = SPAWN_MAX_MS;
@@ -174,6 +183,7 @@ static void spawn_item(app_game_handle_t g, float y)
         app_game_item_t *item = &g->world.items[i];
         if (!item->alive) {
             item->alive = true;
+            item->cleared = false;
             item->kind = mix[rng_next(g) % (sizeof(mix) / sizeof(mix[0]))];
             item->pos.x = (float)g->config.width + 24.0f;
             item->pos.y = clampf(y, BOAT_MIN_Y, BOAT_MAX_Y);
@@ -225,6 +235,28 @@ static void update_spray(app_game_handle_t g)
             p->pos.x += p->vx * g->dt;
             p->pos.y += p->vy * g->dt;
             p->life -= g->dt / SPRAY_LIFETIME_S;
+        }
+    }
+}
+
+static void add_popup(app_game_handle_t g, app_game_point_t at, uint32_t value)
+{
+    app_game_popup_t *slot = &g->world.popups[0];
+    for (int i = 0; i < APP_GAME_MAX_POPUPS; ++i) {
+        app_game_popup_t *p = &g->world.popups[i];
+        if (p->life < slot->life) {
+            slot = p;                          /* A free one, or else the oldest. */
+        }
+    }
+    *slot = (app_game_popup_t) {at, value, 1.0f};
+}
+
+static void update_popups(app_game_handle_t g)
+{
+    for (int i = 0; i < APP_GAME_MAX_POPUPS; ++i) {
+        app_game_popup_t *p = &g->world.popups[i];
+        if (p->life > 0.0f) {
+            p->life -= g->dt / POPUP_LIFETIME_S;
         }
     }
 }
@@ -310,6 +342,36 @@ static void tow_skier(app_game_handle_t g)
     w->skier.x = w->boat.x - sqrtf(ROPE_LENGTH * ROPE_LENGTH - dy * dy);
 }
 
+/* A hop needs the skier on the water during play and the cooldown over. */
+static bool try_hop(app_game_handle_t g)
+{
+    const app_game_world_t *w = &g->world;
+    if (w->phase != APP_GAME_PHASE_PLAY || !w->skier_visible || g->hop_ms > 0 || g->hop_cooldown_ms > 0) {
+        return false;
+    }
+    g->hop_ms = APP_GAME_HOP_AIR_MS;
+    g->world.hopping = true;
+    g->world.hop = 0.0f;
+    return true;
+}
+
+static void update_hop(app_game_handle_t g, int32_t step_ms)
+{
+    app_game_world_t *w = &g->world;
+    if (g->hop_ms > 0) {
+        g->hop_ms -= step_ms;
+        if (g->hop_ms <= 0) {
+            g->hop_ms = 0;
+            g->hop_cooldown_ms = APP_GAME_HOP_COOLDOWN_MS;   /* Landed. */
+        }
+    } else if (g->hop_cooldown_ms > 0) {
+        g->hop_cooldown_ms = g->hop_cooldown_ms > step_ms ? g->hop_cooldown_ms - step_ms : 0;
+    }
+    w->hopping = g->hop_ms > 0;
+    w->hop = w->hopping ? 1.0f - (float)g->hop_ms / (float)APP_GAME_HOP_AIR_MS : 0.0f;
+    w->hop_cooldown = (float)g->hop_cooldown_ms / (float)APP_GAME_HOP_COOLDOWN_MS;
+}
+
 static bool skier_hits(const app_game_world_t *w, const app_game_item_t *item)
 {
     const float half_w = item->kind == APP_GAME_ITEM_FIN ? FIN_HALF_W : ITEM_HALF_W;
@@ -322,6 +384,9 @@ static void lose_skier(app_game_handle_t g)
     app_game_world_t *w = &g->world;
     emit_spray(g, w->skier.x, w->skier.y + 8.0f, 16, 120.0f);
     w->skier_visible = false;
+    g->hop_ms = g->hop_cooldown_ms = 0;
+    w->hopping = false;
+    w->hop = w->hop_cooldown = 0.0f;
     if (w->lives > 0) {
         --w->lives;
     }
@@ -346,7 +411,16 @@ static void update_items(app_game_handle_t g)
         item->pos.x -= item->speed * g->dt;
         if (item->pos.x < -32.0f) {
             item->alive = false;
-        } else if (w->phase == APP_GAME_PHASE_PLAY && w->skier_visible && skier_hits(w, item)) {
+        } else if (w->phase != APP_GAME_PHASE_PLAY || !w->skier_visible || item->cleared || !skier_hits(w, item)) {
+            continue;
+        } else if (g->hop_ms > 0 && item->kind != APP_GAME_ITEM_ROCK) {
+            /* Low hazards pass under a hopping skier, once: the bonus is scored
+             * here and the hazard can't hit after the landing. */
+            item->cleared = true;
+            w->score += APP_GAME_HOP_BONUS;
+            ++w->hops_cleared;
+            add_popup(g, (app_game_point_t) {item->pos.x, w->skier.y - 44.0f}, APP_GAME_HOP_BONUS);
+        } else {
             item->alive = false;
             lose_skier(g);
         }
@@ -370,6 +444,7 @@ static void update_phase(app_game_handle_t g, int32_t step_ms)
         steer_boat(g);
         g->idle_ms = fabsf(g->boat_vx) + fabsf(g->boat_vy) > IDLE_SPEED ? 0 : g->idle_ms + step_ms;
         tow_skier(g);
+        update_hop(g, step_ms);
         schedule_spawns(g, step_ms);
         /* Further lanes run faster, so riding low scores more. */
         w->score += (uint32_t)lane_of(w->skier.y) + 1U;
@@ -437,6 +512,7 @@ void app_game_reset(app_game_handle_t game)
     app_game_world_t *w = &game->world;
     memset(w->items, 0, sizeof(w->items));
     memset(w->spray, 0, sizeof(w->spray));
+    memset(w->popups, 0, sizeof(w->popups));
     w->phase = APP_GAME_PHASE_MENU;
     w->tick = 0;
     w->score = 0;
@@ -553,20 +629,31 @@ void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
     }
 }
 
-/* A: start a run from the title or game-over card, or resume from pause.
- * START: pause or resume while a run is on screen. Buttons act on press. */
-static void pad_buttons(app_game_handle_t game, bool a_pressed, bool start_pressed)
+/* Presses of one tick, resolved against the phase at the start of the tick:
+ * on a card A starts a run; while paused A or START resumes; during a run
+ * START pauses and A hops. A press that starts or resumes never also hops. */
+static void resolve_buttons(app_game_handle_t game, bool a_pressed, bool start_pressed)
 {
     app_game_world_t *w = &game->world;
-    const bool on_card = w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER;
-    if (w->paused && (a_pressed || start_pressed)) {
-        game->tilt_zero_x = game->tilt_x;
-        game->tilt_zero_y = game->tilt_y;
-        w->paused = false;
-    } else if (start_pressed && !on_card) {
+    if (w->paused) {
+        if (a_pressed || start_pressed) {
+            game->tilt_zero_x = game->tilt_x;
+            game->tilt_zero_y = game->tilt_y;
+            w->paused = false;
+        }
+        return;
+    }
+    if (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER) {
+        if (a_pressed) {
+            start_run(game);
+        }
+        return;
+    }
+    if (a_pressed) {
+        (void)try_hop(game);
+    }
+    if (start_pressed) {
         w->paused = true;
-    } else if (a_pressed && on_card) {
-        start_run(game);
     }
 }
 
@@ -588,7 +675,7 @@ void app_game_set_pads(app_game_handle_t game, const app_game_pads_t *pads)
     game->pad_x = game->pad_steers ? p1->x : 0.0f;
     game->pad_y = game->pad_steers ? -p1->y : 0.0f;   /* Stick up moves the boat up the screen. */
     if (game->pad_steers) {
-        pad_buttons(game, p1->a_pressed, p1->start_pressed);
+        resolve_buttons(game, p1->a_pressed, p1->start_pressed);
     }
 }
 
@@ -608,6 +695,7 @@ void app_game_update(app_game_handle_t game)
     update_phase(game, step_ms);
     update_items(game);
     update_spray(game);
+    update_popups(game);
 }
 
 const app_game_world_t *app_game_world(app_game_handle_t game)

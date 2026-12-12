@@ -45,6 +45,16 @@ enum {
     APP_GAME_MAX_ITEMS = 24,
     APP_GAME_WAVES_PER_LANE = 6,
     APP_GAME_MAX_SPRAY = 48,
+    APP_GAME_MAX_POPUPS = 4,
+};
+
+/** The skier's hop: HOP_AIR_MS in the air, then HOP_COOLDOWN_MS before the
+ * next one. Buoys and fins pass under a hopping skier and score HOP_BONUS
+ * once each; rocks still hit. */
+enum {
+    APP_GAME_HOP_AIR_MS = 500,
+    APP_GAME_HOP_COOLDOWN_MS = 3000,
+    APP_GAME_HOP_BONUS = 150,
 };
 
 /** Menu toggle for tilt steering, in pixels; shared by the model and the view. */
@@ -113,6 +123,7 @@ typedef struct {
     float speed;                /**< Leftward speed in pixels per second. */
     app_game_item_kind_t kind;
     bool alive;
+    bool cleared;               /**< Hopped over: it can't hit or score again. */
 } app_game_item_t;
 
 typedef struct {
@@ -120,6 +131,13 @@ typedef struct {
     float vx, vy;               /**< Pixels per second. */
     float life;                 /**< Remaining fraction 0..1; 0 means free. */
 } app_game_spray_t;
+
+/** Score popup over a hopped hazard. */
+typedef struct {
+    app_game_point_t pos;       /**< Where the hazard was cleared. */
+    uint32_t value;             /**< Points scored. */
+    float life;                 /**< Remaining fraction 0..1; 0 means free. */
+} app_game_popup_t;
 
 /** Read-only world view for rendering; valid until the next mutating call. */
 typedef struct {
@@ -135,12 +153,17 @@ typedef struct {
     app_game_pad_status_t pad_status;   /**< Radio state. */
     app_game_slot_status_t pad_slot[APP_GAME_PLAYERS];  /**< P1, P2. */
     app_game_point_t boat;      /**< Boat stern tow point. */
-    app_game_point_t skier;     /**< Skier hands (rope end). */
+    app_game_point_t skier;     /**< Skier hands (rope end), on the water. */
+    bool hopping;               /**< The skier is in the air. */
+    float hop;                  /**< Progress through the hop while hopping, 0..1. */
+    float hop_cooldown;         /**< 1 just after landing, falling to 0 when a hop is ready. */
+    uint32_t hops_cleared;      /**< Hazards hopped over this run. */
     float water_top;            /**< First lane's top edge in pixels. */
     float lane_height;          /**< Lane height in pixels. */
     app_game_item_t items[APP_GAME_MAX_ITEMS];
     app_game_point_t waves[APP_GAME_LANES][APP_GAME_WAVES_PER_LANE];
     app_game_spray_t spray[APP_GAME_MAX_SPRAY];
+    app_game_popup_t popups[APP_GAME_MAX_POPUPS];
 } app_game_world_t;
 
 /** Copy config and create a caller-owned model; arguments must be non-NULL.
@@ -167,8 +190,10 @@ void app_game_set_tilt(app_game_handle_t handle, float x_g, float y_g);
 void app_game_set_tilt_enabled(app_game_handle_t handle, bool enabled);
 /** Report every joystick slot once per tick, before app_game_update() and also
  * while paused. While PAD is on and P1 is connected, P1's stick steers the boat
- * (a finger still wins), A starts or resumes and START pauses or resumes.
- * NULL handle or pads is a no-op. */
+ * (a finger still wins), A starts or resumes on a card or in the pause menu,
+ * A hops during play, and START pauses or resumes. Presses are resolved
+ * against the phase at the start of the tick, so the A press that starts or
+ * resumes never also hops. NULL handle or pads is a no-op. */
 void app_game_set_pads(app_game_handle_t handle, const app_game_pads_t *pads);
 /** True while the receiver should let joysticks join: the title, the pause
  * menu and the game over card. NULL world returns false. */

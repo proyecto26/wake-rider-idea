@@ -181,6 +181,7 @@ static int state_json(const void *value, char *output, size_t capacity)
     int size = snprintf(output, capacity,
                         "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
                         "\"best\":%lu,\"lives\":%u,\"tilt\":%s,\"pad\":%s,\"pad_status\":%d,\"p1\":\"%s\",\"p2\":\"%s\",\"items\":%d,\"skier_visible\":%s,"
+                        "\"hopping\":%s,\"hop_ready\":%s,\"hops_cleared\":%lu,"
                         "\"boat_x\":%d,\"boat_y\":%d,\"skier_x\":%d,\"skier_y\":%d,"
                         "\"state_hash\":\"%08lx\"}",
                         phase_name(w->phase), w->paused ? "true" : "false",
@@ -188,6 +189,8 @@ static int state_json(const void *value, char *output, size_t capacity)
                         (unsigned)w->lives, w->tilt_enabled ? "true" : "false",
                         w->pad_enabled ? "true" : "false", (int)w->pad_status,
                         slot_name(w->pad_slot[0]), slot_name(w->pad_slot[1]), items, w->skier_visible ? "true" : "false",
+                        w->hopping ? "true" : "false", !w->hopping && w->hop_cooldown <= 0.0f ? "true" : "false",
+                        (unsigned long)w->hops_cleared,
                         (int)w->boat.x, (int)w->boat.y, (int)w->skier.x, (int)w->skier.y,
                         (unsigned long)state_hash(value));
     return size < 0 || (size_t)size >= capacity ? -1 : size;

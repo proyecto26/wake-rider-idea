@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 /* Wake Rider drawing: vector primitives only, no texture assets. Everything is
  * read from the model's world view; nothing here changes game state. */
+#include <math.h>
 #include <stdbool.h>
 #include "private/game_view.h"
 #include "raylib_lite_raylib.h"
@@ -15,6 +16,12 @@
 #define PANEL_H          300
 /* Joystick indicator, left of the three life rings. */
 #define PAD_DOT_X        (APP_GAME_PAUSE_BUTTON_X - 18 - 3 * 22 - 4)
+/* Hop control in the HUD: an A chip with a ring that fills during the cooldown. */
+#define HOP_X            222
+#define HOP_Y            28
+#define HOP_R            13.0f
+#define HOP_LIFT         20.0f  /* Pixels at the top of a hop. */
+#define POPUP_RISE       22.0f
 
 static const Color SKY_TOP     = {16, 42, 74, 255};
 static const Color SEA_NEAR    = {18, 120, 168, 255};
@@ -37,6 +44,7 @@ static const Color TEXT_MAIN   = {255, 255, 255, 255};
 static const Color TEXT_ACCENT = {255, 208, 64, 255};
 static const Color SHADE       = {0, 0, 0, 140};
 static const Color PAD_ON      = {80, 220, 120, 255};
+static const Color WATER_SHADE = {4, 30, 56, 255};
 
 typedef enum { DRAW_ITEM, DRAW_BOAT, DRAW_SKIER } drawable_kind_t;
 
@@ -103,12 +111,25 @@ static void draw_boat(app_game_point_t at, uint32_t tick)
     DrawCircle((int)x + 10, (int)(y - 9 + bob), 4.0f, SUIT);
 }
 
-/* Skier leaning back on skis; anchor is the hands holding the handle. */
-static void draw_skier(app_game_point_t at, uint32_t tick)
+/* Height of the skier above the water, in pixels: an arc over the hop. */
+static float hop_lift(const app_game_world_t *w)
 {
-    const int x = (int)at.x, y = (int)at.y;
+    return w->hopping ? HOP_LIFT * sinf(3.14159265f * w->hop) : 0.0f;
+}
+
+/* Skier leaning back on skis; anchor is the hands holding the handle. During a
+ * hop the body is lifted and a shadow stays on the water, shrinking with height. */
+static void draw_skier(app_game_point_t at, float lift, uint32_t tick)
+{
+    const int x = (int)at.x, water = (int)at.y;
     const int sway = (tick / 4U) % 2U ? 1 : 0;
-    DrawEllipse(x + 2, y + 12, 14.0f, 3.0f, Fade(FOAM, 0.7f));
+    if (lift > 0.5f) {
+        const float k = 1.0f - 0.4f * lift / HOP_LIFT;
+        DrawEllipse(x + 1, water + 12, 12.0f * k, 3.0f * k, Fade(WATER_SHADE, 0.55f));
+    } else {
+        DrawEllipse(x + 2, water + 12, 14.0f, 3.0f, Fade(FOAM, 0.7f));
+    }
+    const int y = water - (int)lift;
     DrawRectangle(x - 10, y + 10 + sway, 22, 2, SKI);
     DrawLineEx((Vector2){(float)x - 4, (float)y + 10}, (Vector2){(float)x - 2, (float)y + 2}, 3.0f, SKI);
     DrawLineEx((Vector2){(float)x - 2, (float)y + 2}, (Vector2){(float)x - 6, (float)y - 8}, 4.0f, SUIT);
@@ -155,7 +176,9 @@ static int collect_drawables(const app_game_world_t *w, drawable_t *out)
     }
     out[count++] = (drawable_t){w->boat.y + 4.0f, DRAW_BOAT, NULL};
     if (w->skier_visible) {
-        out[count++] = (drawable_t){w->skier.y + 10.0f, DRAW_SKIER, NULL};
+        /* In the air the skier passes over whatever is below. */
+        const float hop_in_front = w->hopping ? (float)APP_GAME_LANES * w->lane_height : 0.0f;
+        out[count++] = (drawable_t){w->skier.y + 10.0f + hop_in_front, DRAW_SKIER, NULL};
     }
     for (int i = 1; i < count; ++i) {
         const drawable_t key = out[i];
@@ -174,16 +197,73 @@ static void draw_actors(const app_game_world_t *w)
     drawable_t list[MAX_DRAWABLES];
     const int count = collect_drawables(w, list);
     if (w->skier_visible) {
-        DrawLine((int)w->boat.x, (int)w->boat.y - 2, (int)w->skier.x, (int)w->skier.y, ROPE);
+        DrawLine((int)w->boat.x, (int)w->boat.y - 2, (int)w->skier.x, (int)(w->skier.y - hop_lift(w)), ROPE);
     }
     for (int i = 0; i < count; ++i) {
         switch (list[i].kind) {
         case DRAW_ITEM: draw_item(list[i].item, w->tick); break;
         case DRAW_BOAT: draw_boat(w->boat, w->tick); break;
-        case DRAW_SKIER: draw_skier(w->skier, w->tick); break;
+        case DRAW_SKIER: draw_skier(w->skier, hop_lift(w), w->tick); break;
         default: break;
         }
     }
+}
+
+static void draw_popups(const app_game_world_t *w)
+{
+    for (int i = 0; i < APP_GAME_MAX_POPUPS; ++i) {
+        const app_game_popup_t *p = &w->popups[i];
+        if (p->life > 0.0f) {
+            const char *text = TextFormat("+%lu", (unsigned long)p->value);
+            const int half = MeasureText(text, 20) / 2;
+            const int x = (int)p->pos.x < HUD_INSET_X - 24 + half ? HUD_INSET_X - 24 + half : (int)p->pos.x;
+            const int y = (int)(p->pos.y - POPUP_RISE * (1.0f - p->life));
+            DrawText(text, x - half, y, 20, Fade(TEXT_ACCENT, 0.3f + 0.7f * p->life));
+        }
+    }
+}
+
+static bool any_player(const app_game_world_t *w)
+{
+    for (int i = 0; i < APP_GAME_PLAYERS; ++i) {
+        if (w->pad_slot[i] != APP_GAME_SLOT_EMPTY) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Arc of a ring from `from` to `to` (fractions of a turn, clockwise from the
+ * top), drawn as thick segments: the Lite renderer has no ring primitive. */
+static void draw_arc(Vector2 c, float r, float from, float to, float thick, Color color)
+{
+    const int steps = 40;
+    for (int i = 0; i < steps; ++i) {
+        const float a0 = (float)i / (float)steps, a1 = (float)(i + 1) / (float)steps;
+        if (a1 <= from || a0 >= to) {
+            continue;
+        }
+        const float t0 = 6.2831853f * (a0 < from ? from : a0), t1 = 6.2831853f * (a1 > to ? to : a1);
+        DrawLineEx((Vector2){c.x + r * sinf(t0), c.y - r * cosf(t0)},
+                   (Vector2){c.x + r * sinf(t1), c.y - r * cosf(t1)}, thick, color);
+    }
+}
+
+/* The A chip lights up when a hop is ready and turns green in the air; while
+ * the cooldown runs a ring around it fills clockwise. */
+static void draw_hop_control(const app_game_world_t *w)
+{
+    const Vector2 c = {(float)HOP_X, (float)HOP_Y};
+    const bool ready = !w->hopping && w->hop_cooldown <= 0.0f;
+    const float ring = HOP_R + 4.0f;
+    draw_arc(c, ring, 0.0f, 1.0f, 3.0f, Fade(TEXT_MAIN, 0.2f));
+    if (w->hopping) {
+        draw_arc(c, ring, 0.0f, 1.0f, 3.0f, PAD_ON);
+    } else if (!ready) {
+        draw_arc(c, ring, 0.0f, 1.0f - w->hop_cooldown, 3.0f, TEXT_ACCENT);
+    }
+    DrawCircleV(c, HOP_R, w->hopping ? PAD_ON : (ready ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f)));
+    DrawText("A", HOP_X - MeasureText("A", 20) / 2, HOP_Y - 9, 20, ready || w->hopping ? SKY_TOP : TEXT_MAIN);
 }
 
 static void draw_hud(const app_game_world_t *w, int width)
@@ -200,6 +280,9 @@ static void draw_hud(const app_game_world_t *w, int width)
     if (w->pad_enabled) {
         const bool connected = w->pad_slot[0] == APP_GAME_SLOT_CONNECTED;
         DrawCircle(PAD_DOT_X, 30, 6.0f, connected ? PAD_ON : Fade(TEXT_MAIN, 0.3f));
+        if (any_player(w)) {
+            draw_hop_control(w);
+        }
     }
     /* Pause button: two bars in a rounded chip. */
     const Rectangle chip = {(float)APP_GAME_PAUSE_BUTTON_X, (float)APP_GAME_PAUSE_BUTTON_Y,
@@ -295,6 +378,7 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
     const bool card = w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER;
     if (!card || w->phase == APP_GAME_PHASE_OVER) {
         draw_actors(w);
+        draw_popups(w);
     }
     if (card) {
         draw_title_card(w, width, height);
