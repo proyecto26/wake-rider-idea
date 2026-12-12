@@ -1,9 +1,21 @@
-# wake_rider
+# Wake Rider
 
-A minimal Raylib Lite game: the first frame is an empty black canvas. No example
-gameplay, atlas, sounds, asset generation pipeline or game resource partition is
-included. The shared native launcher presents the RGB565 frame through the selected
-ESP-Mosaico Board and supplies touch, Iris and first-frame health handling.
+An original arcade game for ESP-Mosaico: drag on the screen to steer a speedboat
+and keep the water-skier it tows clear of buoys, rocks and fins drifting in across
+six lanes. Lower lanes flow faster and score more. Three lives; hovering without
+steering for 1.5 s sends a hazard straight at the skier. All art is drawn with
+vector primitives at runtime, so the game ships no texture or font assets.
+
+Phases: menu -> intro (boat tows the skier in) -> play -> crash (boat speeds off)
+-> intro again, or game over after the last life. Tap to start or ride again.
+The obstacle RNG uses a fixed seed, so replays are deterministic.
+
+A recorded scenario exercises the full loop:
+
+```sh
+python mosaico.py game sim --project projects/wake_rider --headless --frames 2400 \
+    --scenario projects/wake_rider/tests/steer_and_crash.json
+```
 
 From the workspace root:
 
@@ -35,7 +47,8 @@ UART0 console pins at 115200 baud. Separate build directories keep each generate
 `sdkconfig` independent; changing defaults does not override an existing config.
 
 - `components/app_game`: pure C state and gameplay rules, no graphics dependency.
-- `components/app_game_runtime`: Engine input/lifecycle adapter, rendering and JSON.
+- `components/app_game_runtime`: Engine input/lifecycle adapter and JSON;
+  `game_view.c` draws a frame from the model's read-only world view.
 - `components/app_game_runtime/private/game_config.h`: identity, pixel dimensions
   and tick frequency; never included by another component.
 - `main/game_entry.c`: selects the adapter for the unchanged Engine module ABI.
@@ -61,11 +74,10 @@ code review and behavior tests establish architectural and API correctness.
 Git, editor and hook entry files stay at the root; format rules, project policy
 and hook setup instructions live in `tools/quality/`.
 
-Host state exposes `phase`, `tick`, `pointer_x`, `pointer_y`, `pointer_down` and
-`state_hash` for automation. Touch/pointer input records coordinates without
-drawing a cursor. Pause/resume/reset are wired for Host controls and replay;
-there are no gameplay keyboard bindings yet. Add each new input behavior to the
-shared model and map it from the device and Host adapters.
+Host state exposes `phase`, `paused`, `tick`, `score`, `best`, `lives`, `items`,
+`skier_visible`, boat/skier positions and `state_hash` for automation. Any pointer
+track steers (single-touch game). Pause/resume/reset are wired for Host controls and
+replay; there are no gameplay keyboard bindings.
 
 Host needs a C compiler and Pillow, and uses the same C renderer as firmware.
 Firmware needs the pinned workspace ESP-IDF and initialized BSP and utils.

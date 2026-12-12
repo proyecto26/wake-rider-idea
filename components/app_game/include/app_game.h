@@ -7,7 +7,7 @@
 extern "C" {
 #endif
 
-/** Opaque model owned by one loop; no concurrent or ISR access.
+/** Opaque Wake Rider model owned by one loop; no concurrent or ISR access.
  * Lifecycle and timing contracts: ../README.md. */
 typedef struct app_game *app_game_handle_t;
 
@@ -20,37 +20,89 @@ typedef enum {
 typedef struct {
     uint16_t width;    /**< Viewport width in pixels, 1..65535. */
     uint16_t height;   /**< Viewport height in pixels, 1..65535. */
+    uint16_t tick_hz;  /**< Fixed update rate in Hz, 1..240. */
+    uint32_t seed;     /**< Non-zero RNG seed; identical seeds replay identically. */
 } app_game_config_t;
 
+/** Game phases. MENU and OVER wait for a tap; INTRO and CRASH are scripted. */
+typedef enum {
+    APP_GAME_PHASE_MENU = 0,
+    APP_GAME_PHASE_INTRO,   /**< Boat tows the skier in from the left. */
+    APP_GAME_PHASE_PLAY,
+    APP_GAME_PHASE_CRASH,   /**< Skier lost; boat speeds off, then INTRO. */
+    APP_GAME_PHASE_OVER,
+} app_game_phase_t;
+
+typedef enum {
+    APP_GAME_ITEM_BUOY = 0,
+    APP_GAME_ITEM_ROCK,
+    APP_GAME_ITEM_FIN,
+} app_game_item_kind_t;
+
+/** Sizes of the fixed pools exposed in app_game_world_t. */
+enum {
+    APP_GAME_LANES = 6,
+    APP_GAME_MAX_ITEMS = 24,
+    APP_GAME_WAVES_PER_LANE = 6,
+    APP_GAME_MAX_SPRAY = 48,
+};
+
 typedef struct {
-    uint32_t tick;       /**< Update count, wraps modulo 2^32; not milliseconds. */
-    int32_t pointer_x;   /**< Pixels from left edge, 0..width-1. */
-    int32_t pointer_y;   /**< Pixels from top edge, 0..height-1. */
-    bool pointer_down;
+    float x;      /**< Pixels; anchor is the waterline contact point. */
+    float y;
+} app_game_point_t;
+
+typedef struct {
+    app_game_point_t pos;
+    float speed;                /**< Leftward speed in pixels per second. */
+    app_game_item_kind_t kind;
+    bool alive;
+} app_game_item_t;
+
+typedef struct {
+    app_game_point_t pos;
+    float vx, vy;               /**< Pixels per second. */
+    float life;                 /**< Remaining fraction 0..1; 0 means free. */
+} app_game_spray_t;
+
+/** Read-only world view for rendering; valid until the next mutating call. */
+typedef struct {
+    app_game_phase_t phase;
+    uint32_t tick;              /**< Update count, wraps modulo 2^32. */
+    uint32_t score;
+    uint32_t best;              /**< Best score since creation (not persisted). */
+    uint8_t lives;              /**< Remaining lives, 0..3. */
     bool paused;
-} app_game_snapshot_t;
+    bool skier_visible;
+    app_game_point_t boat;      /**< Boat stern tow point. */
+    app_game_point_t skier;     /**< Skier hands (rope end). */
+    float water_top;            /**< First lane's top edge in pixels. */
+    float lane_height;          /**< Lane height in pixels. */
+    app_game_item_t items[APP_GAME_MAX_ITEMS];
+    app_game_point_t waves[APP_GAME_LANES][APP_GAME_WAVES_PER_LANE];
+    app_game_spray_t spray[APP_GAME_MAX_SPRAY];
+} app_game_world_t;
 
 /** Copy config and create a caller-owned model; arguments must be non-NULL.
- * Width/height must be positive; clears *out_handle on failure.
+ * Width/height/tick_hz must be positive; clears *out_handle on failure.
  * Returns APP_GAME_OK, APP_GAME_INVALID_ARGUMENT or APP_GAME_NO_MEMORY. */
 app_game_err_t app_game_create(const app_game_config_t *config, app_game_handle_t *out_handle);
 
-/** Free the model and clear the handle; borrowed copies become invalid.
- * NULL pointer/handle is a no-op. */
+/** Free the model and clear the handle. NULL pointer/handle is a no-op. */
 void app_game_destroy(app_game_handle_t *handle);
 
-/** Reset input, tick and pause state to zero; keep viewport. NULL is a no-op. */
+/** Return to the menu, keeping the best score. NULL is a no-op. */
 void app_game_reset(app_game_handle_t handle);
-/** Change pause state. NULL is a no-op. Pausing stops ticks, not input recording. */
+/** Change pause state. NULL is a no-op. Pausing freezes the world. */
 void app_game_set_paused(app_game_handle_t handle, bool paused);
-/** Set pointer coordinates in pixels (clamped to viewport) and button state.
- * NULL handle is a no-op. */
+/** Report the primary pointer in pixels (clamped to viewport). A press on the
+ * menu or game-over screen starts a run; while playing the boat steers toward
+ * the held pointer. NULL handle is a no-op. */
 void app_game_set_pointer(app_game_handle_t handle, int32_t x, int32_t y, bool pressed);
-/** Advance one fixed tick unless paused; the caller supplies cadence (default 30 Hz).
- * NULL handle is a no-op; no rendering or hardware access. */
+/** Advance one fixed tick unless paused. NULL is a no-op; no rendering. */
 void app_game_update(app_game_handle_t handle);
-/** Return a value snapshot on the owning loop; NULL returns all zeros. */
-app_game_snapshot_t app_game_read(app_game_handle_t handle);
+/** Borrow the world for drawing or inspection; NULL handle returns NULL. */
+const app_game_world_t *app_game_world(app_game_handle_t handle);
 
 #ifdef __cplusplus
 }

@@ -5,6 +5,7 @@
  * the model's public header so these translation units work on both targets. */
 #include "../app_game/include/app_game.h"
 #include "private/game_config.h"
+#include "private/game_view.h"
 #include "raylib_lite_raylib.h"
 
 typedef struct {
@@ -15,11 +16,11 @@ static int initialize(void *value, const char *asset_root)
 {
     (void)asset_root;
     host_state_t *state = value;
-    const app_game_config_t config = {GAME_WIDTH, GAME_HEIGHT};
+    const app_game_config_t config = {GAME_WIDTH, GAME_HEIGHT, GAME_TICK_HZ, GAME_SEED};
     if (app_game_create(&config, &state->game) != APP_GAME_OK) {
         return -1;
     }
-    InitWindow(GAME_WIDTH, GAME_HEIGHT, GAME_NAME);
+    InitWindow(GAME_WIDTH, GAME_HEIGHT, GAME_TITLE);
     SetTargetFPS(GAME_TICK_HZ);
     return 0;
 }
@@ -36,7 +37,8 @@ static void input(void *value, const raylib_lite_game_input_v1_t *event)
     if (!event) {
         return;
     }
-    if (event->type == RAYLIB_LITE_GAME_INPUT_POINTER && event->track_id == 0) {
+    /* Single-touch game: any track steers; the latest event wins. */
+    if (event->type == RAYLIB_LITE_GAME_INPUT_POINTER) {
         app_game_set_pointer(state->game, event->x, event->y, event->pressed);
     } else if (event->type == RAYLIB_LITE_GAME_INPUT_CONTROL) {
         switch (event->code) {
@@ -50,7 +52,8 @@ static void input(void *value, const raylib_lite_game_input_v1_t *event)
             app_game_reset(state->game);
         }
         if (event->code == GAME_ACTION_PAUSE) {
-            app_game_set_paused(state->game, !app_game_read(state->game).paused);
+            const app_game_world_t *world = app_game_world(state->game);
+            app_game_set_paused(state->game, world && !world->paused);
         }
     }
 }
@@ -62,7 +65,8 @@ static void update(void *value)
 
 static int render(void *value)
 {
-    if (!((host_state_t *)value)->game) {
+    const app_game_world_t *world = app_game_world(((host_state_t *)value)->game);
+    if (!world) {
         return -1;
     }
     BeginDrawing();
@@ -71,21 +75,35 @@ static int render(void *value)
         return -1;
     }
     ClearBackground(BLACK);
-    /* Read a model snapshot here when adding gameplay rendering. Keep hardware
-     * and drawing calls out of app_game so its rules remain independently testable. */
+    game_view_draw(world, GAME_WIDTH, GAME_HEIGHT);
     EndDrawing();
     return 0;
 }
 
+static const char *phase_name(app_game_phase_t phase)
+{
+    static const char *const names[] = {"menu", "intro", "play", "crash", "over"};
+    return (unsigned)phase < sizeof(names) / sizeof(names[0]) ? names[phase] : "unknown";
+}
+
 static uint32_t state_hash(const void *value)
 {
-    const app_game_snapshot_t state = app_game_read(((const host_state_t *)value)->game);
+    const app_game_world_t *w = app_game_world(((const host_state_t *)value)->game);
+    if (!w) {
+        return 0;
+    }
     /* Hash named fields, avoiding platform-dependent struct padding. */
-    uint32_t hash = state.tick;
-    hash = hash * 31U + (uint32_t)state.pointer_x;
-    hash = hash * 31U + (uint32_t)state.pointer_y;
-    hash = hash * 31U + state.pointer_down;
-    return hash * 31U + state.paused;
+    uint32_t hash = w->tick;
+    hash = hash * 31U + (uint32_t)w->phase;
+    hash = hash * 31U + w->score;
+    hash = hash * 31U + w->lives;
+    hash = hash * 31U + (uint32_t)(int32_t)w->boat.x;
+    hash = hash * 31U + (uint32_t)(int32_t)w->boat.y;
+    hash = hash * 31U + (uint32_t)(int32_t)w->skier.y;
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        hash = hash * 31U + (w->items[i].alive ? (uint32_t)(int32_t)w->items[i].pos.x : 0U);
+    }
+    return hash * 31U + w->paused;
 }
 
 static int state_json(const void *value, char *output, size_t capacity)
@@ -93,19 +111,30 @@ static int state_json(const void *value, char *output, size_t capacity)
     if (!output || !capacity) {
         return -1;
     }
-    const app_game_snapshot_t state = app_game_read(((const host_state_t *)value)->game);
+    const app_game_world_t *w = app_game_world(((const host_state_t *)value)->game);
+    if (!w) {
+        return -1;
+    }
+    int items = 0;
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        items += w->items[i].alive ? 1 : 0;
+    }
     int size = snprintf(output, capacity,
-                        "{\"phase\":\"%s\",\"tick\":%lu,\"pointer_x\":%ld,\"pointer_y\":%ld,"
-                        "\"pointer_down\":%s,\"state_hash\":\"%08lx\"}",
-                        state.paused ? "paused" : "running", (unsigned long)state.tick,
-                        (long)state.pointer_x, (long)state.pointer_y,
-                        state.pointer_down ? "true" : "false", (unsigned long)state_hash(value));
+                        "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
+                        "\"best\":%lu,\"lives\":%u,\"items\":%d,\"skier_visible\":%s,"
+                        "\"boat_x\":%d,\"boat_y\":%d,\"skier_x\":%d,\"skier_y\":%d,"
+                        "\"state_hash\":\"%08lx\"}",
+                        phase_name(w->phase), w->paused ? "true" : "false",
+                        (unsigned long)w->tick, (unsigned long)w->score, (unsigned long)w->best,
+                        (unsigned)w->lives, items, w->skier_visible ? "true" : "false",
+                        (int)w->boat.x, (int)w->boat.y, (int)w->skier.x, (int)w->skier.y,
+                        (unsigned long)state_hash(value));
     return size < 0 || (size_t)size >= capacity ? -1 : size;
 }
 
 static const raylib_lite_game_module_v1_t s_module = {
     .descriptor = {
-        RAYLIB_LITE_GAME_MODULE_ABI_V1, GAME_NAME, GAME_NAME,
+        RAYLIB_LITE_GAME_MODULE_ABI_V1, GAME_NAME, GAME_TITLE,
         GAME_WIDTH, GAME_HEIGHT, GAME_TICK_HZ, 1
     },
     .state_size = sizeof(host_state_t),
