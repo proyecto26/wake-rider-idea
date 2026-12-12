@@ -14,10 +14,13 @@ if (pad.status == PAD_RX_CONNECTED && (pad.pressed & PAD_RX_BUTTON_A)) { /* ... 
   never block. The first enable starts the radio in a one-shot low-priority task;
   the ESP-NOW receive callback runs in the Wi-Fi task. Shared state is guarded by
   a spinlock.
-- **Radio ownership.** Follows the BSP's `mosaico_peer_link`: NVS, netif, the
-  default event loop and Wi-Fi are borrowed when they already exist, and only
-  what this component created is released if a later step fails. NVS is never
-  erased. Turning PAD off ignores packets; the radio stays up until reboot.
+- **Radio ownership.** The receiver must be the only Wi-Fi and ESP-NOW user in
+  the application (the game never joins a network; ESP-Iris uses USB). NVS,
+  netif and the default event loop are borrowed when they already exist; if the
+  Wi-Fi driver or ESP-NOW is already initialized by another component, the
+  receiver reports NO_RADIO instead of reconfiguring it. Only what it created is
+  released if a later step fails, with the BSP `mosaico_peer_link` init order.
+  NVS is never erased. Turning PAD off ignores packets; the radio stays up until reboot.
 - **Packets.** `pad_packet.c` is vendored from the Virtual Joystick (MIT). The
   receiver follows the first sender it hears; another one may take over after 3 s
   of silence. Sequence numbers are compared modulo 2^16, duplicates and late
@@ -28,5 +31,10 @@ if (pad.status == PAD_RX_CONNECTED && (pad.pressed & PAD_RX_BUTTON_A)) { /* ... 
 - **Status.** CONNECTED while packets are younger than 250 ms, then WAITING.
 - **Host.** `pad_rx_host.c` is the simulator stand-in: enabled means waiting.
 
+Packet acceptance lives in the platform-free `pad_rx_core.c`
+(`private/pad_rx_core.h`); `pad_rx_espnow.c` only adds the radio, the lock and
+the clock. `tests/pad_rx_test.c` checks the core: wrap-safe sequences, duplicates,
+resync after a restart, sender switching, the 250 ms timeout, press reporting and
+that a held button across a reconnect is not a new press.
 `tests/pad_packet_test.c` checks the decoder against the Virtual Joystick README
 example and its rejection paths.
