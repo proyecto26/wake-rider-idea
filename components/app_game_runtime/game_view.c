@@ -194,20 +194,26 @@ static void draw_hud(const app_game_world_t *w, int width)
 static void draw_title_card(const app_game_world_t *w, int width, int height)
 {
     DrawRectangle(0, 0, width, height, Fade(BLACK, 0.25f));
-    DrawRectangleRounded((Rectangle){40.0f, 124.0f, (float)width - 80.0f, 260.0f}, 0.2f, 8, Fade(SKY_TOP, 0.85f));
+    DrawRectangleRounded((Rectangle){40.0f, 124.0f, (float)width - 80.0f, 284.0f}, 0.2f, 8, Fade(SKY_TOP, 0.85f));
     const bool over = w->phase == APP_GAME_PHASE_OVER;
     text_centered(over ? "WIPEOUT!" : "WAKE RIDER", 150, 48, over ? HULL : TEXT_ACCENT, width);
     if (over) {
         text_centered(TextFormat("SCORE %lu", (unsigned long)w->score), 216, 24, TEXT_MAIN, width);
     } else {
-        text_centered("Drag to steer the boat.", 214, 20, TEXT_MAIN, width);
+        text_centered(w->tilt_enabled ? "Tilt or drag to steer." : "Drag to steer the boat.", 214, 20, TEXT_MAIN, width);
         text_centered("Keep your skier clear!", 240, 20, TEXT_MAIN, width);
     }
     if (w->best > 0) {
-        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), 276, 20, TEXT_ACCENT, width);
+        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), 266, 20, TEXT_ACCENT, width);
     }
+    const Rectangle toggle = {(float)APP_GAME_TILT_BUTTON_X, (float)APP_GAME_TILT_BUTTON_Y,
+                              (float)APP_GAME_TILT_BUTTON_W, (float)APP_GAME_TILT_BUTTON_H};
+    DrawRectangleRounded(toggle, 0.5f, 8, w->tilt_enabled ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
+    const char *label = w->tilt_enabled ? "TILT: ON" : "TILT: OFF";
+    DrawText(label, APP_GAME_TILT_BUTTON_X + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
+             APP_GAME_TILT_BUTTON_Y + 8, 20, w->tilt_enabled ? SKY_TOP : TEXT_MAIN);
     if ((w->tick / 15U) % 2U == 0U) {
-        text_centered(over ? "TAP TO RIDE AGAIN" : "TAP TO RIDE", 340, 24, TEXT_MAIN, width);
+        text_centered(over ? "TAP TO RIDE AGAIN" : "TAP TO RIDE", 358, 24, TEXT_MAIN, width);
     }
 }
 

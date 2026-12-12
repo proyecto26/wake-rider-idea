@@ -1,0 +1,11 @@
+{
+  "events": [
+    {"frame": 0, "type": "imu", "x": 0.0, "y": 0.0, "z": 1.0},
+    {"frame": 3, "type": "tap", "track_id": 0, "x": 240, "y": 314},
+    {"frame": 6, "type": "tap", "track_id": 0, "x": 240, "y": 314},
+    {"frame": 9, "type": "tap", "track_id": 0, "x": 240, "y": 400},
+    {"frame": 60, "type": "imu", "x": 0.35, "y": 0.30, "z": 0.9},
+    {"frame": 110, "type": "imu", "x": -0.35, "y": -0.30, "z": 0.9},
+    {"frame": 160, "type": "imu", "x": 0.0, "y": 0.0, "z": 1.0}
+  ]
+}

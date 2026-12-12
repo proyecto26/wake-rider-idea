@@ -47,6 +47,14 @@ enum {
     APP_GAME_MAX_SPRAY = 48,
 };
 
+/** Menu toggle for tilt steering, in pixels; shared by the model and the view. */
+enum {
+    APP_GAME_TILT_BUTTON_X = 150,
+    APP_GAME_TILT_BUTTON_Y = 296,
+    APP_GAME_TILT_BUTTON_W = 180,
+    APP_GAME_TILT_BUTTON_H = 36,
+};
+
 typedef struct {
     float x;      /**< Pixels; anchor is the waterline contact point. */
     float y;
@@ -74,6 +82,7 @@ typedef struct {
     uint8_t lives;              /**< Remaining lives, 0..3. */
     bool paused;
     bool skier_visible;
+    bool tilt_enabled;          /**< Tilt steers when no finger is held. */
     app_game_point_t boat;      /**< Boat stern tow point. */
     app_game_point_t skier;     /**< Skier hands (rope end). */
     float water_top;            /**< First lane's top edge in pixels. */
@@ -99,6 +108,12 @@ void app_game_set_paused(app_game_handle_t handle, bool paused);
  * menu or game-over screen starts a run; while playing the boat steers toward
  * the held pointer. NULL handle is a no-op. */
 void app_game_set_pointer(app_game_handle_t handle, int32_t x, int32_t y, bool pressed);
+/** Report the latest accelerometer sample in g (screen-aligned x right, y down
+ * after the board's mapping). The neutral pose is captured when a run starts.
+ * NULL handle is a no-op. */
+void app_game_set_tilt(app_game_handle_t handle, float x_g, float y_g);
+/** Enable or disable tilt steering; the menu button also toggles it. */
+void app_game_set_tilt_enabled(app_game_handle_t handle, bool enabled);
 /** Advance one fixed tick unless paused. NULL is a no-op; no rendering. */
 void app_game_update(app_game_handle_t handle);
 /** Borrow the world for drawing or inspection; NULL handle returns NULL. */

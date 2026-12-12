@@ -1,10 +1,16 @@
 # Wake Rider
 
-An original arcade game for ESP-Mosaico: drag on the screen to steer a speedboat
+An original arcade game for ESP-Mosaico: tilt the board or drag on the screen to steer a speedboat
 and keep the water-skier it tows clear of buoys, rocks and fins drifting in across
 six lanes. Lower lanes flow faster and score more. Three lives; hovering without
 steering for 1.5 s sends a hazard straight at the skier. All art is drawn with
 vector primitives at runtime, so the game ships no texture or font assets.
+
+Tilt uses the board's BMI270 accelerometer (50 Hz, in g). The pose held when a
+run starts counts as level; about 20 degrees reaches full speed, and a held finger
+always overrides tilt. The menu's TILT button turns it on or off (on by default).
+If an axis feels reversed, flip `TILT_SIGN_X` or `TILT_SIGN_Y` in `app_game.c`.
+`tests/tilt_steer.json` replays the toggle and tilt in each direction.
 
 Phases: menu -> intro (boat tows the skier in) -> play -> crash (boat speeds off)
 -> intro again, or game over after the last life. Tap to start or ride again.
