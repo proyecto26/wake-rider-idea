@@ -51,6 +51,14 @@
 #define IDLE_SPEED           25.0f    /* Boat slower than this counts as idle. */
 #define START_LIVES          3
 
+/* Tilt steering: accelerometer offset from the neutral pose, in g. Signs map the
+ * sensor axes to screen axes; flip one if the boat moves the wrong way. */
+#define TILT_SIGN_X          (-1.0f)  /* Sensor X is mirrored relative to the screen. */
+#define TILT_SIGN_Y          1.0f
+#define TILT_DEADZONE_G      0.05f
+#define TILT_FULL_G          0.35f    /* About 20 degrees reaches full speed. */
+#define TILT_RESPONSE        6.0f     /* Velocity tracking rate, 1/s. */
+
 #define SPRAY_LIFETIME_S     0.5f
 #define SPRAY_PER_TICK       2
 
@@ -68,6 +76,8 @@ struct app_game {
     int32_t spawn_min_ms, spawn_max_ms;
     uint32_t spawn_count;
     int32_t idle_ms;
+    float tilt_x, tilt_y;        /* Latest sample, g. */
+    float tilt_zero_x, tilt_zero_y;
 };
 
 static uint32_t rng_next(app_game_handle_t g)
@@ -133,6 +143,8 @@ static void start_run(app_game_handle_t g)
     g->spawn_max_ms = SPAWN_MAX_MS;
     g->spawn_count = 0;
     g->idle_ms = 0;
+    g->tilt_zero_x = g->tilt_x;   /* Calibrate: however it is held now is level. */
+    g->tilt_zero_y = g->tilt_y;
     begin_intro(g);
 }
 
@@ -228,15 +240,31 @@ static void update_waves(app_game_handle_t g)
     }
 }
 
+static float tilt_axis(float offset_g)
+{
+    const float magnitude = fabsf(offset_g);
+    if (magnitude < TILT_DEADZONE_G) {
+        return 0.0f;
+    }
+    const float scaled = (magnitude - TILT_DEADZONE_G) / (TILT_FULL_G - TILT_DEADZONE_G);
+    return offset_g < 0.0f ? -clampf(scaled, 0.0f, 1.0f) : clampf(scaled, 0.0f, 1.0f);
+}
+
 static void steer_boat(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
     if (g->pointer_down) {
-        /* A damped spring toward the finger. */
+        /* Touch wins: a damped spring toward the finger. */
         const float ax = STEER_STIFFNESS * ((float)g->pointer_x - w->boat.x);
         const float ay = STEER_STIFFNESS * ((float)g->pointer_y - TOUCH_OFFSET_Y - w->boat.y);
         g->boat_vx += (ax - STEER_DAMPING * g->boat_vx) * g->dt;
         g->boat_vy += (ay - STEER_DAMPING * g->boat_vy) * g->dt;
+    } else if (w->tilt_enabled) {
+        /* Tilt sets a target velocity; the boat eases toward it. */
+        const float tx = BOAT_MAX_SPEED * tilt_axis(TILT_SIGN_X * (g->tilt_x - g->tilt_zero_x));
+        const float ty = BOAT_MAX_SPEED * tilt_axis(TILT_SIGN_Y * (g->tilt_y - g->tilt_zero_y));
+        g->boat_vx += (tx - g->boat_vx) * TILT_RESPONSE * g->dt;
+        g->boat_vy += (ty - g->boat_vy) * TILT_RESPONSE * g->dt;
     } else {
         g->boat_vx -= STEER_DAMPING * g->boat_vx * g->dt;
         g->boat_vy -= STEER_DAMPING * g->boat_vy * g->dt;
@@ -374,6 +402,7 @@ app_game_err_t app_game_create(const app_game_config_t *config, app_game_handle_
     game->dt = 1.0f / (float)config->tick_hz;
     game->world.water_top = WATER_TOP;
     game->world.lane_height = LANE_HEIGHT;
+    game->world.tilt_enabled = true;
     app_game_reset(game);
     *ret_handle = game;
     return APP_GAME_OK;
@@ -393,6 +422,7 @@ void app_game_reset(app_game_handle_t game)
         return;
     }
     const uint32_t best = game->world.best;
+    const bool tilt = game->world.tilt_enabled;
     app_game_world_t *w = &game->world;
     memset(w->items, 0, sizeof(w->items));
     memset(w->spray, 0, sizeof(w->spray));
@@ -400,6 +430,7 @@ void app_game_reset(app_game_handle_t game)
     w->tick = 0;
     w->score = 0;
     w->best = best;
+    w->tilt_enabled = tilt;
     w->lives = START_LIVES;
     w->paused = false;
     w->skier_visible = false;
@@ -432,9 +463,31 @@ void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pre
         game->press_latched = false;
     }
     const app_game_phase_t phase = game->world.phase;
-    if (new_press && !game->world.paused &&
-            (phase == APP_GAME_PHASE_MENU || phase == APP_GAME_PHASE_OVER)) {
+    if (!new_press || game->world.paused ||
+            (phase != APP_GAME_PHASE_MENU && phase != APP_GAME_PHASE_OVER)) {
+        return;
+    }
+    const bool on_toggle = x >= APP_GAME_TILT_BUTTON_X && x < APP_GAME_TILT_BUTTON_X + APP_GAME_TILT_BUTTON_W &&
+                           y >= APP_GAME_TILT_BUTTON_Y && y < APP_GAME_TILT_BUTTON_Y + APP_GAME_TILT_BUTTON_H;
+    if (on_toggle) {
+        game->world.tilt_enabled = !game->world.tilt_enabled;
+    } else {
         start_run(game);
+    }
+}
+
+void app_game_set_tilt(app_game_handle_t game, float x_g, float y_g)
+{
+    if (game) {
+        game->tilt_x = x_g;
+        game->tilt_y = y_g;
+    }
+}
+
+void app_game_set_tilt_enabled(app_game_handle_t game, bool enabled)
+{
+    if (game) {
+        game->world.tilt_enabled = enabled;
     }
 }
 
