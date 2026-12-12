@@ -183,12 +183,40 @@ static void draw_hud(const app_game_world_t *w, int width)
     DrawRectangle(0, 0, width, HUD_HEIGHT, Fade(SKY_TOP, 0.85f));
     DrawText(TextFormat("SCORE %lu", (unsigned long)w->score), HUD_INSET_X, 20, 20, TEXT_MAIN);
     for (int i = 0; i < w->lives; ++i) {
-        const int cx = width - HUD_INSET_X - 8 - i * 22;
+        const int cx = APP_GAME_PAUSE_BUTTON_X - 18 - i * 22;
         DrawCircle(cx, 30, 8.0f, HULL_STRIPE);
         DrawCircle(cx, 30, 4.0f, SKY_TOP);
         DrawRectangle(cx - 2, 22, 4, 4, HULL);
         DrawRectangle(cx - 2, 34, 4, 4, HULL);
     }
+    /* Pause button: two bars in a rounded chip. */
+    const Rectangle chip = {(float)APP_GAME_PAUSE_BUTTON_X, (float)APP_GAME_PAUSE_BUTTON_Y,
+                            (float)APP_GAME_PAUSE_BUTTON_W, (float)APP_GAME_PAUSE_BUTTON_H};
+    DrawRectangleRounded(chip, 0.4f, 8, Fade(TEXT_MAIN, w->paused ? 0.35f : 0.18f));
+    const int bar_x = APP_GAME_PAUSE_BUTTON_X + APP_GAME_PAUSE_BUTTON_W / 2;
+    const int bar_y = APP_GAME_PAUSE_BUTTON_Y + 11;
+    DrawRectangle(bar_x - 9, bar_y, 6, 20, TEXT_MAIN);
+    DrawRectangle(bar_x + 3, bar_y, 6, 20, TEXT_MAIN);
+}
+
+static void draw_menu_button(int y, const char *label, Color fill, Color ink)
+{
+    const Rectangle r = {(float)APP_GAME_MENU_BUTTON_X, (float)y,
+                         (float)APP_GAME_MENU_BUTTON_W, (float)APP_GAME_MENU_BUTTON_H};
+    DrawRectangleRounded(r, 0.5f, 8, fill);
+    DrawText(label, APP_GAME_MENU_BUTTON_X + (APP_GAME_MENU_BUTTON_W - MeasureText(label, 20)) / 2,
+             y + 12, 20, ink);
+}
+
+static void draw_pause_menu(const app_game_world_t *w, int width, int height)
+{
+    DrawRectangle(0, HUD_HEIGHT, width, height - HUD_HEIGHT, SHADE);
+    DrawRectangleRounded((Rectangle){100.0f, 112.0f, 280.0f, 252.0f}, 0.15f, 8, Fade(SKY_TOP, 0.92f));
+    text_centered("PAUSED", 128, 32, TEXT_MAIN, width);
+    draw_menu_button(APP_GAME_MENU_RESUME_Y, "RESUME", TEXT_ACCENT, SKY_TOP);
+    draw_menu_button(APP_GAME_MENU_TILT_Y, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
+                     Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
+    draw_menu_button(APP_GAME_MENU_QUIT_Y, "QUIT TO MENU", Fade(HULL, 0.85f), TEXT_MAIN);
 }
 
 static void draw_title_card(const app_game_world_t *w, int width, int height)
@@ -234,7 +262,6 @@ void game_view_draw(const app_game_world_t *w, int width, int height)
     }
     draw_hud(w, width);
     if (w->paused) {
-        DrawRectangle(0, 0, width, height, SHADE);
-        text_centered("PAUSED", height / 2 - 20, 40, TEXT_MAIN, width);
+        draw_pause_menu(w, width, height);
     }
 }

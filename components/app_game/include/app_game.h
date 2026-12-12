@@ -55,6 +55,20 @@ enum {
     APP_GAME_TILT_BUTTON_H = 36,
 };
 
+/** In-game pause button (top-right of the HUD) and pause-menu buttons, in pixels. */
+enum {
+    APP_GAME_PAUSE_BUTTON_X = 364,
+    APP_GAME_PAUSE_BUTTON_Y = 8,
+    APP_GAME_PAUSE_BUTTON_W = 52,
+    APP_GAME_PAUSE_BUTTON_H = 42,
+    APP_GAME_MENU_BUTTON_X = 130,
+    APP_GAME_MENU_BUTTON_W = 220,
+    APP_GAME_MENU_BUTTON_H = 44,
+    APP_GAME_MENU_RESUME_Y = 176,
+    APP_GAME_MENU_TILT_Y = 236,
+    APP_GAME_MENU_QUIT_Y = 296,
+};
+
 typedef struct {
     float x;      /**< Pixels; anchor is the waterline contact point. */
     float y;
@@ -104,9 +118,9 @@ void app_game_destroy(app_game_handle_t *handle);
 void app_game_reset(app_game_handle_t handle);
 /** Change pause state. NULL is a no-op. Pausing freezes the world. */
 void app_game_set_paused(app_game_handle_t handle, bool paused);
-/** Report the primary pointer in pixels (clamped to viewport). A press on the
- * menu or game-over screen starts a run; while playing the boat steers toward
- * the held pointer. NULL handle is a no-op. */
+/** Report the primary pointer in pixels (clamped to viewport). Presses start a
+ * run from the menu, open the pause menu from the HUD button and pick pause-menu
+ * entries; otherwise a held pointer steers the boat. NULL handle is a no-op. */
 void app_game_set_pointer(app_game_handle_t handle, int32_t x, int32_t y, bool pressed);
 /** Report the latest accelerometer sample in g (screen-aligned x right, y down
  * after the board's mapping). The neutral pose is captured when a run starts.
