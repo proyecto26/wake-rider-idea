@@ -1,11 +1,361 @@
 // SPDX-License-Identifier: Apache-2.0
+/* Wake Rider rules: a boat tows a water-skier across scrolling lanes while
+ * buoys, rocks and fins drift in from the right. Pure C, no rendering. */
+#include <math.h>
 #include <stdlib.h>
+#include <string.h>
 #include "include/app_game.h"
+
+/* Layout, in pixels. The top band holds the HUD. */
+#define WATER_TOP            88.0f
+#define LANE_HEIGHT          64.0f
+#define BOAT_MIN_X           130.0f
+#define BOAT_MAX_X           440.0f
+#define BOAT_MIN_Y           (WATER_TOP + 8.0f)
+#define BOAT_MAX_Y           456.0f
+#define BOAT_HOME_X          150.0f
+#define BOAT_ENTER_X         (-60.0f)
+#define BOAT_EXIT_MARGIN     60.0f
+
+/* Motion, in pixels per second (squared for accelerations). */
+#define STEER_STIFFNESS      9.0f     /* Spring toward the finger, 1/s^2. */
+#define TOUCH_OFFSET_Y       36.0f    /* Keep the boat visible above the finger. */
+#define STEER_DAMPING        5.5f     /* 1/s. */
+#define BOAT_MAX_SPEED       320.0f
+#define INTRO_SPEED          200.0f
+#define CRASH_SPEED          380.0f
+#define LANE_BASE_SPEED      90.0f
+#define LANE_SPEED_STEP      22.0f
+
+/* Tow rope: the skier trails on a fixed-length rope, swinging within limits. */
+#define ROPE_LENGTH          110.0f
+#define ROPE_MAX_SIN         0.6428f  /* sin(40 degrees). */
+#define SKIER_STIFFNESS      10.0f
+#define SKIER_DAMPING        3.0f
+
+/* Hit boxes, half extents around each anchor. */
+#define SKIER_HALF_W         9.0f
+#define SKIER_HALF_H         5.0f
+#define ITEM_HALF_W          8.0f
+#define ITEM_HALF_H          5.0f
+#define FIN_HALF_W           15.0f
+
+/* Spawning, in milliseconds. */
+#define SPAWN_MIN_MS         500
+#define SPAWN_MAX_MS         1500
+#define SPAWN_FLOOR_MS       100
+#define SPAWN_STEP_MS        10
+#define SPAWN_STEP_EVERY     10
+#define SPAWN_CRASH_RELIEF   200
+#define IDLE_AIM_MS          1500     /* No touch this long: aim one at the skier. */
+#define IDLE_SPEED           25.0f    /* Boat slower than this counts as idle. */
+#define START_LIVES          3
+
+#define SPRAY_LIFETIME_S     0.5f
+#define SPRAY_PER_TICK       2
 
 struct app_game {
     app_game_config_t config;
-    app_game_snapshot_t state;
+    app_game_world_t world;
+    float dt;
+    float boat_vx, boat_vy;
+    float skier_vy;
+    int32_t pointer_x, pointer_y;
+    bool pointer_down;
+    bool press_latched;          /* Ignore a held press carried across screens. */
+    uint32_t rng;
+    int32_t spawn_timer_ms;
+    int32_t spawn_min_ms, spawn_max_ms;
+    uint32_t spawn_count;
+    int32_t idle_ms;
 };
+
+static uint32_t rng_next(app_game_handle_t g)
+{
+    uint32_t x = g->rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    g->rng = x;
+    return x;
+}
+
+static int32_t rng_between(app_game_handle_t g, int32_t lo, int32_t hi)
+{
+    return lo + (int32_t)(rng_next(g) % (uint32_t)(hi - lo + 1));
+}
+
+static float clampf(float v, float lo, float hi)
+{
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static int lane_of(float y)
+{
+    int lane = (int)((y - WATER_TOP) / LANE_HEIGHT);
+    return lane < 0 ? 0 : (lane >= APP_GAME_LANES ? APP_GAME_LANES - 1 : lane);
+}
+
+static float lane_speed(int lane)
+{
+    return LANE_BASE_SPEED + LANE_SPEED_STEP * (float)lane;
+}
+
+static void place_skier_behind_boat(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    w->skier.x = w->boat.x - ROPE_LENGTH;
+    w->skier.y = w->boat.y;
+    g->skier_vy = 0.0f;
+}
+
+static void begin_intro(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    w->phase = APP_GAME_PHASE_INTRO;
+    w->boat.x = BOAT_ENTER_X;
+    w->boat.y = WATER_TOP + LANE_HEIGHT * 3.0f;
+    g->boat_vx = INTRO_SPEED;
+    g->boat_vy = 0.0f;
+    w->skier_visible = true;
+    place_skier_behind_boat(g);
+}
+
+static void start_run(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        w->items[i].alive = false;
+    }
+    w->score = 0;
+    w->lives = START_LIVES;
+    g->spawn_min_ms = SPAWN_MIN_MS;
+    g->spawn_max_ms = SPAWN_MAX_MS;
+    g->spawn_count = 0;
+    g->idle_ms = 0;
+    begin_intro(g);
+}
+
+static void init_waves(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    for (int lane = 0; lane < APP_GAME_LANES; ++lane) {
+        for (int i = 0; i < APP_GAME_WAVES_PER_LANE; ++i) {
+            w->waves[lane][i].x = (float)rng_between(g, 0, g->config.width);
+            w->waves[lane][i].y = WATER_TOP + LANE_HEIGHT * (float)lane +
+                                  (float)rng_between(g, 6, (int32_t)LANE_HEIGHT - 6);
+        }
+    }
+}
+
+static void spawn_item(app_game_handle_t g, float y)
+{
+    static const app_game_item_kind_t mix[] = {
+        APP_GAME_ITEM_BUOY, APP_GAME_ITEM_BUOY, APP_GAME_ITEM_BUOY,
+        APP_GAME_ITEM_ROCK, APP_GAME_ITEM_ROCK, APP_GAME_ITEM_ROCK,
+        APP_GAME_ITEM_FIN,
+    };
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        app_game_item_t *item = &g->world.items[i];
+        if (!item->alive) {
+            item->alive = true;
+            item->kind = mix[rng_next(g) % (sizeof(mix) / sizeof(mix[0]))];
+            item->pos.x = (float)g->config.width + 24.0f;
+            item->pos.y = clampf(y, BOAT_MIN_Y, BOAT_MAX_Y);
+            item->speed = lane_speed(lane_of(item->pos.y));
+            return;
+        }
+    }
+}
+
+static void schedule_spawns(app_game_handle_t g, int32_t step_ms)
+{
+    g->spawn_timer_ms -= step_ms;
+    if (g->spawn_timer_ms > 0) {
+        return;
+    }
+    spawn_item(g, (float)rng_between(g, (int32_t)BOAT_MIN_Y, (int32_t)BOAT_MAX_Y));
+    if (++g->spawn_count % SPAWN_STEP_EVERY == 0 && g->spawn_min_ms > SPAWN_FLOOR_MS) {
+        g->spawn_min_ms -= SPAWN_STEP_MS;
+        g->spawn_max_ms -= SPAWN_STEP_MS;
+    }
+    /* Cruising without steering invites a hazard aimed straight at the skier. */
+    if (g->idle_ms > IDLE_AIM_MS) {
+        g->idle_ms = 0;
+        spawn_item(g, g->world.skier.y);
+    }
+    g->spawn_timer_ms = rng_between(g, g->spawn_min_ms, g->spawn_max_ms);
+}
+
+static void emit_spray(app_game_handle_t g, float x, float y, int count, float spread)
+{
+    for (int i = 0; i < APP_GAME_MAX_SPRAY && count > 0; ++i) {
+        app_game_spray_t *p = &g->world.spray[i];
+        if (p->life <= 0.0f) {
+            p->pos.x = x;
+            p->pos.y = y + (float)rng_between(g, -3, 3);
+            p->vx = -(float)rng_between(g, 60, 150);
+            p->vy = (float)rng_between(g, -(int32_t)spread, (int32_t)spread);
+            p->life = 1.0f;
+            --count;
+        }
+    }
+}
+
+static void update_spray(app_game_handle_t g)
+{
+    for (int i = 0; i < APP_GAME_MAX_SPRAY; ++i) {
+        app_game_spray_t *p = &g->world.spray[i];
+        if (p->life > 0.0f) {
+            p->pos.x += p->vx * g->dt;
+            p->pos.y += p->vy * g->dt;
+            p->life -= g->dt / SPRAY_LIFETIME_S;
+        }
+    }
+}
+
+static void update_waves(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    for (int lane = 0; lane < APP_GAME_LANES; ++lane) {
+        for (int i = 0; i < APP_GAME_WAVES_PER_LANE; ++i) {
+            app_game_point_t *wave = &w->waves[lane][i];
+            wave->x -= lane_speed(lane) * g->dt;
+            if (wave->x < -24.0f) {
+                wave->x = (float)g->config.width + (float)rng_between(g, 0, 48);
+            }
+        }
+    }
+}
+
+static void steer_boat(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    if (g->pointer_down) {
+        /* A damped spring toward the finger. */
+        const float ax = STEER_STIFFNESS * ((float)g->pointer_x - w->boat.x);
+        const float ay = STEER_STIFFNESS * ((float)g->pointer_y - TOUCH_OFFSET_Y - w->boat.y);
+        g->boat_vx += (ax - STEER_DAMPING * g->boat_vx) * g->dt;
+        g->boat_vy += (ay - STEER_DAMPING * g->boat_vy) * g->dt;
+    } else {
+        g->boat_vx -= STEER_DAMPING * g->boat_vx * g->dt;
+        g->boat_vy -= STEER_DAMPING * g->boat_vy * g->dt;
+    }
+    g->boat_vx = clampf(g->boat_vx, -BOAT_MAX_SPEED, BOAT_MAX_SPEED);
+    g->boat_vy = clampf(g->boat_vy, -BOAT_MAX_SPEED, BOAT_MAX_SPEED);
+    w->boat.x += g->boat_vx * g->dt;
+    w->boat.y += g->boat_vy * g->dt;
+    if (w->boat.x < BOAT_MIN_X || w->boat.x > BOAT_MAX_X) {
+        w->boat.x = clampf(w->boat.x, BOAT_MIN_X, BOAT_MAX_X);
+        g->boat_vx = 0.0f;
+    }
+    if (w->boat.y < BOAT_MIN_Y || w->boat.y > BOAT_MAX_Y) {
+        w->boat.y = clampf(w->boat.y, BOAT_MIN_Y, BOAT_MAX_Y);
+        g->boat_vy = 0.0f;
+    }
+}
+
+/* The skier is a damped mass on a rope of fixed length: its vertical offset
+ * lags the boat, and the horizontal gap follows from the rope length. */
+static void tow_skier(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    float dy = w->skier.y - w->boat.y;
+    g->skier_vy += (-SKIER_STIFFNESS * dy - SKIER_DAMPING * g->skier_vy) * g->dt;
+    dy += g->skier_vy * g->dt;
+    const float max_dy = ROPE_LENGTH * ROPE_MAX_SIN;
+    if (dy < -max_dy || dy > max_dy) {
+        dy = clampf(dy, -max_dy, max_dy);
+        g->skier_vy = 0.0f;
+    }
+    w->skier.y = w->boat.y + dy;
+    w->skier.x = w->boat.x - sqrtf(ROPE_LENGTH * ROPE_LENGTH - dy * dy);
+}
+
+static bool skier_hits(const app_game_world_t *w, const app_game_item_t *item)
+{
+    const float half_w = item->kind == APP_GAME_ITEM_FIN ? FIN_HALF_W : ITEM_HALF_W;
+    return fabsf(item->pos.x - w->skier.x) < half_w + SKIER_HALF_W &&
+           fabsf(item->pos.y - (w->skier.y + 10.0f)) < ITEM_HALF_H + SKIER_HALF_H;
+}
+
+static void lose_skier(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    emit_spray(g, w->skier.x, w->skier.y + 8.0f, 16, 120.0f);
+    w->skier_visible = false;
+    if (w->lives > 0) {
+        --w->lives;
+    }
+    if (w->score > w->best) {
+        w->best = w->score;
+    }
+    g->spawn_min_ms += SPAWN_CRASH_RELIEF;
+    g->spawn_max_ms += SPAWN_CRASH_RELIEF;
+    g->boat_vx = CRASH_SPEED;
+    g->boat_vy = 0.0f;
+    w->phase = APP_GAME_PHASE_CRASH;
+}
+
+static void update_items(app_game_handle_t g)
+{
+    app_game_world_t *w = &g->world;
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        app_game_item_t *item = &w->items[i];
+        if (!item->alive) {
+            continue;
+        }
+        item->pos.x -= item->speed * g->dt;
+        if (item->pos.x < -32.0f) {
+            item->alive = false;
+        } else if (w->phase == APP_GAME_PHASE_PLAY && w->skier_visible && skier_hits(w, item)) {
+            item->alive = false;
+            lose_skier(g);
+        }
+    }
+}
+
+static void update_phase(app_game_handle_t g, int32_t step_ms)
+{
+    app_game_world_t *w = &g->world;
+    switch (w->phase) {
+    case APP_GAME_PHASE_INTRO:
+        w->boat.x += g->boat_vx * g->dt;
+        tow_skier(g);
+        if (w->boat.x >= BOAT_HOME_X) {
+            g->boat_vx = 0.0f;
+            g->spawn_timer_ms = g->spawn_max_ms;
+            w->phase = APP_GAME_PHASE_PLAY;
+        }
+        break;
+    case APP_GAME_PHASE_PLAY:
+        steer_boat(g);
+        g->idle_ms = fabsf(g->boat_vx) + fabsf(g->boat_vy) > IDLE_SPEED ? 0 : g->idle_ms + step_ms;
+        tow_skier(g);
+        schedule_spawns(g, step_ms);
+        /* Further lanes run faster, so riding low scores more. */
+        w->score += (uint32_t)lane_of(w->skier.y) + 1U;
+        break;
+    case APP_GAME_PHASE_CRASH:
+        w->boat.x += g->boat_vx * g->dt;
+        if (w->boat.x > (float)g->config.width + BOAT_EXIT_MARGIN) {
+            if (w->lives == 0) {
+                w->phase = APP_GAME_PHASE_OVER;
+                g->press_latched = g->pointer_down;
+            } else {
+                begin_intro(g);
+            }
+        }
+        break;
+    case APP_GAME_PHASE_MENU:
+    case APP_GAME_PHASE_OVER:
+    default:
+        break;
+    }
+    if (w->phase != APP_GAME_PHASE_MENU && w->phase != APP_GAME_PHASE_OVER) {
+        emit_spray(g, w->boat.x - 4.0f, w->boat.y + 4.0f, SPRAY_PER_TICK, 50.0f);
+    }
+}
 
 app_game_err_t app_game_create(const app_game_config_t *config, app_game_handle_t *ret_handle)
 {
@@ -13,7 +363,7 @@ app_game_err_t app_game_create(const app_game_config_t *config, app_game_handle_
         return APP_GAME_INVALID_ARGUMENT;
     }
     *ret_handle = NULL;
-    if (!config || !config->width || !config->height) {
+    if (!config || !config->width || !config->height || !config->tick_hz || config->tick_hz > 240) {
         return APP_GAME_INVALID_ARGUMENT;
     }
     app_game_handle_t game = calloc(1, sizeof(*game));
@@ -21,6 +371,10 @@ app_game_err_t app_game_create(const app_game_config_t *config, app_game_handle_
         return APP_GAME_NO_MEMORY;
     }
     game->config = *config;
+    game->dt = 1.0f / (float)config->tick_hz;
+    game->world.water_top = WATER_TOP;
+    game->world.lane_height = LANE_HEIGHT;
+    app_game_reset(game);
     *ret_handle = game;
     return APP_GAME_OK;
 }
@@ -35,17 +389,32 @@ void app_game_destroy(app_game_handle_t *handle)
 
 void app_game_reset(app_game_handle_t game)
 {
-    if (game) {
-        game->state = (app_game_snapshot_t) {
-            0
-        };
+    if (!game) {
+        return;
     }
+    const uint32_t best = game->world.best;
+    app_game_world_t *w = &game->world;
+    memset(w->items, 0, sizeof(w->items));
+    memset(w->spray, 0, sizeof(w->spray));
+    w->phase = APP_GAME_PHASE_MENU;
+    w->tick = 0;
+    w->score = 0;
+    w->best = best;
+    w->lives = START_LIVES;
+    w->paused = false;
+    w->skier_visible = false;
+    game->rng = game->config.seed ? game->config.seed : 0x2545F491U;
+    game->press_latched = game->pointer_down;
+    w->boat.x = BOAT_ENTER_X;
+    w->boat.y = WATER_TOP + LANE_HEIGHT * 3.0f;
+    place_skier_behind_boat(game);
+    init_waves(game);
 }
 
 void app_game_set_paused(app_game_handle_t game, bool paused)
 {
     if (game) {
-        game->state.paused = paused;
+        game->world.paused = paused;
     }
 }
 
@@ -54,24 +423,35 @@ void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pre
     if (!game) {
         return;
     }
-    game->state.pointer_x = x < 0 ? 0 : (x >= game->config.width ? game->config.width - 1 : x);
-    game->state.pointer_y = y < 0 ? 0 : (y >= game->config.height ? game->config.height - 1 : y);
-    game->state.pointer_down = pressed;
-    /* Add touch-driven game logic here. */
+    const int32_t max_x = game->config.width - 1, max_y = game->config.height - 1;
+    game->pointer_x = x < 0 ? 0 : (x > max_x ? max_x : x);
+    game->pointer_y = y < 0 ? 0 : (y > max_y ? max_y : y);
+    const bool new_press = pressed && !game->pointer_down && !game->press_latched;
+    game->pointer_down = pressed;
+    if (!pressed) {
+        game->press_latched = false;
+    }
+    const app_game_phase_t phase = game->world.phase;
+    if (new_press && !game->world.paused &&
+            (phase == APP_GAME_PHASE_MENU || phase == APP_GAME_PHASE_OVER)) {
+        start_run(game);
+    }
 }
 
 void app_game_update(app_game_handle_t game)
 {
-    if (!game || game->state.paused) {
+    if (!game || game->world.paused) {
         return;
     }
-    ++game->state.tick;
-    /* Add fixed-step game logic here. */
+    const int32_t step_ms = (int32_t)(1000U / game->config.tick_hz);
+    ++game->world.tick;
+    update_waves(game);
+    update_phase(game, step_ms);
+    update_items(game);
+    update_spray(game);
 }
 
-app_game_snapshot_t app_game_read(app_game_handle_t game)
+const app_game_world_t *app_game_world(app_game_handle_t game)
 {
-    return game ? game->state : (app_game_snapshot_t) {
-        0
-    };
+    return game ? &game->world : NULL;
 }

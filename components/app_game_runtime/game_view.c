@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+/* Wake Rider drawing: vector primitives only, no texture assets. Everything is
+ * read from the model's world view; nothing here changes game state. */
+#include <stdbool.h>
+#include "private/game_view.h"
+#include "raylib_lite_raylib.h"
+
+#define HUD_HEIGHT       56
+#define HUD_INSET_X      56    /* Clear of the panel's rounded corners. */
+#define MAX_DRAWABLES    (APP_GAME_MAX_ITEMS + 2)
+
+static const Color SKY_TOP     = {16, 42, 74, 255};
+static const Color SEA_NEAR    = {18, 120, 168, 255};
+static const Color SEA_FAR     = {10, 70, 128, 255};
+static const Color LANE_TINT   = {255, 255, 255, 14};
+static const Color FOAM        = {225, 246, 255, 255};
+static const Color HULL        = {236, 70, 58, 255};
+static const Color HULL_STRIPE = {250, 250, 250, 255};
+static const Color GLASS       = {150, 220, 255, 255};
+static const Color SKIN        = {246, 196, 150, 255};
+static const Color SUIT        = {255, 196, 32, 255};
+static const Color SKI         = {40, 40, 52, 255};
+static const Color ROPE        = {250, 250, 240, 255};
+static const Color BUOY        = {255, 128, 24, 255};
+static const Color ROCK_DARK   = {92, 70, 54, 255};
+static const Color ROCK_LIGHT  = {150, 116, 84, 255};
+static const Color MOSS        = {86, 168, 92, 255};
+static const Color FIN         = {96, 112, 128, 255};
+static const Color TEXT_MAIN   = {255, 255, 255, 255};
+static const Color TEXT_ACCENT = {255, 208, 64, 255};
+static const Color SHADE       = {0, 0, 0, 140};
+
+typedef enum { DRAW_ITEM, DRAW_BOAT, DRAW_SKIER } drawable_kind_t;
+
+typedef struct {
+    float y;
+    drawable_kind_t kind;
+    const app_game_item_t *item;
+} drawable_t;
+
+/* Draw a filled triangle regardless of vertex order. */
+static void tri(Vector2 a, Vector2 b, Vector2 c, Color color)
+{
+    const float cross = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+    if (cross > 0.0f) {
+        DrawTriangle(a, c, b, color);
+    } else {
+        DrawTriangle(a, b, c, color);
+    }
+}
+
+static void text_centered(const char *text, int y, int size, Color color, int width)
+{
+    DrawText(text, (width - MeasureText(text, size)) / 2, y, size, color);
+}
+
+static void draw_sea(const app_game_world_t *w, int width, int height)
+{
+    const int top = (int)w->water_top;
+    DrawRectangleGradientV(0, 0, width, top, SKY_TOP, SEA_FAR);
+    DrawRectangleGradientV(0, top, width, height - top, SEA_FAR, SEA_NEAR);
+    for (int lane = 1; lane < APP_GAME_LANES; lane += 2) {
+        DrawRectangle(0, top + (int)(w->lane_height * (float)lane), width, (int)w->lane_height, LANE_TINT);
+    }
+    for (int lane = 0; lane < APP_GAME_LANES; ++lane) {
+        for (int i = 0; i < APP_GAME_WAVES_PER_LANE; ++i) {
+            const app_game_point_t *p = &w->waves[lane][i];
+            const int x = (int)p->x, y = (int)p->y;
+            DrawLine(x, y, x + 5, y - 2, FOAM);
+            DrawLine(x + 5, y - 2, x + 10, y, FOAM);
+        }
+    }
+}
+
+static void draw_spray(const app_game_world_t *w)
+{
+    for (int i = 0; i < APP_GAME_MAX_SPRAY; ++i) {
+        const app_game_spray_t *p = &w->spray[i];
+        if (p->life > 0.0f) {
+            DrawRectangle((int)p->pos.x, (int)p->pos.y, 2, 2, Fade(FOAM, 0.2f + 0.8f * p->life));
+        }
+    }
+}
+
+/* Speedboat pointing right; anchor is the stern tow point. */
+static void draw_boat(app_game_point_t at, uint32_t tick)
+{
+    const float x = at.x, y = at.y;
+    const float bob = (tick / 6U) % 2U ? 1.0f : 0.0f;
+    DrawEllipse((int)x + 18, (int)(y + 9), 26.0f, 5.0f, Fade(FOAM, 0.55f));
+    DrawRectangle((int)x, (int)(y - 6 + bob), 30, 12, HULL);
+    tri((Vector2){x + 30, y - 6 + bob}, (Vector2){x + 46, y + 2 + bob}, (Vector2){x + 30, y + 6 + bob}, HULL);
+    DrawRectangle((int)x, (int)(y + 1 + bob), 34, 3, HULL_STRIPE);
+    tri((Vector2){x + 18, y - 6 + bob}, (Vector2){x + 28, y - 6 + bob}, (Vector2){x + 18, y - 14 + bob}, GLASS);
+    DrawCircle((int)x + 10, (int)(y - 9 + bob), 4.0f, SUIT);
+}
+
+/* Skier leaning back on skis; anchor is the hands holding the handle. */
+static void draw_skier(app_game_point_t at, uint32_t tick)
+{
+    const int x = (int)at.x, y = (int)at.y;
+    const int sway = (tick / 4U) % 2U ? 1 : 0;
+    DrawEllipse(x + 2, y + 12, 14.0f, 3.0f, Fade(FOAM, 0.7f));
+    DrawRectangle(x - 10, y + 10 + sway, 22, 2, SKI);
+    DrawLineEx((Vector2){(float)x - 4, (float)y + 10}, (Vector2){(float)x - 2, (float)y + 2}, 3.0f, SKI);
+    DrawLineEx((Vector2){(float)x - 2, (float)y + 2}, (Vector2){(float)x - 6, (float)y - 8}, 4.0f, SUIT);
+    DrawLine(x - 5, y - 5, x, y, SKIN);
+    DrawCircle(x - 7, y - 12, 3.5f, SKIN);
+}
+
+static void draw_item(const app_game_item_t *item, uint32_t tick)
+{
+    const float x = item->pos.x, y = item->pos.y;
+    switch (item->kind) {
+    case APP_GAME_ITEM_BUOY:
+        DrawEllipse((int)x, (int)y + 2, 9.0f, 3.0f, Fade(FOAM, 0.6f));
+        DrawRectangle((int)x - 1, (int)y - 22, 3, 22, HULL_STRIPE);
+        DrawRectangle((int)x - 1, (int)y - 16, 3, 5, BUOY);
+        DrawCircle((int)x, (int)y - 2, 6.0f, BUOY);
+        DrawRectangle((int)x - 6, (int)y - 3, 12, 2, HULL_STRIPE);
+        break;
+    case APP_GAME_ITEM_ROCK:
+        DrawEllipse((int)x, (int)y + 2, 14.0f, 4.0f, Fade(FOAM, 0.6f));
+        DrawEllipse((int)x - 3, (int)y - 4, 9.0f, 8.0f, ROCK_DARK);
+        DrawEllipse((int)x + 5, (int)y - 2, 7.0f, 5.0f, ROCK_LIGHT);
+        DrawEllipse((int)x - 5, (int)y - 10, 5.0f, 2.0f, MOSS);
+        break;
+    case APP_GAME_ITEM_FIN:
+    default: {
+        const float wobble = (tick / 5U) % 2U ? 1.0f : 0.0f;
+        DrawLine((int)x + 6, (int)y + 1, (int)x + 26, (int)y + 1, Fade(FOAM, 0.8f));
+        DrawEllipse((int)x, (int)y + 1, 14.0f, 3.0f, Fade(FOAM, 0.6f));
+        tri((Vector2){x - 8, y}, (Vector2){x + 2 - wobble, y - 16}, (Vector2){x + 9, y}, FIN);
+        break;
+    }
+    }
+}
+
+/* Painter's order: anything lower on screen is closer and drawn later. */
+static int collect_drawables(const app_game_world_t *w, drawable_t *out)
+{
+    int count = 0;
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        if (w->items[i].alive) {
+            out[count++] = (drawable_t){w->items[i].pos.y, DRAW_ITEM, &w->items[i]};
+        }
+    }
+    out[count++] = (drawable_t){w->boat.y + 4.0f, DRAW_BOAT, NULL};
+    if (w->skier_visible) {
+        out[count++] = (drawable_t){w->skier.y + 10.0f, DRAW_SKIER, NULL};
+    }
+    for (int i = 1; i < count; ++i) {
+        const drawable_t key = out[i];
+        int j = i - 1;
+        while (j >= 0 && out[j].y > key.y) {
+            out[j + 1] = out[j];
+            --j;
+        }
+        out[j + 1] = key;
+    }
+    return count;
+}
+
+static void draw_actors(const app_game_world_t *w)
+{
+    drawable_t list[MAX_DRAWABLES];
+    const int count = collect_drawables(w, list);
+    if (w->skier_visible) {
+        DrawLine((int)w->boat.x, (int)w->boat.y - 2, (int)w->skier.x, (int)w->skier.y, ROPE);
+    }
+    for (int i = 0; i < count; ++i) {
+        switch (list[i].kind) {
+        case DRAW_ITEM: draw_item(list[i].item, w->tick); break;
+        case DRAW_BOAT: draw_boat(w->boat, w->tick); break;
+        case DRAW_SKIER: draw_skier(w->skier, w->tick); break;
+        default: break;
+        }
+    }
+}
+
+static void draw_hud(const app_game_world_t *w, int width)
+{
+    DrawRectangle(0, 0, width, HUD_HEIGHT, Fade(SKY_TOP, 0.85f));
+    DrawText(TextFormat("SCORE %lu", (unsigned long)w->score), HUD_INSET_X, 20, 20, TEXT_MAIN);
+    for (int i = 0; i < w->lives; ++i) {
+        const int cx = width - HUD_INSET_X - 8 - i * 22;
+        DrawCircle(cx, 30, 8.0f, HULL_STRIPE);
+        DrawCircle(cx, 30, 4.0f, SKY_TOP);
+        DrawRectangle(cx - 2, 22, 4, 4, HULL);
+        DrawRectangle(cx - 2, 34, 4, 4, HULL);
+    }
+}
+
+static void draw_title_card(const app_game_world_t *w, int width, int height)
+{
+    DrawRectangle(0, 0, width, height, Fade(BLACK, 0.25f));
+    DrawRectangleRounded((Rectangle){40.0f, 124.0f, (float)width - 80.0f, 260.0f}, 0.2f, 8, Fade(SKY_TOP, 0.85f));
+    const bool over = w->phase == APP_GAME_PHASE_OVER;
+    text_centered(over ? "WIPEOUT!" : "WAKE RIDER", 150, 48, over ? HULL : TEXT_ACCENT, width);
+    if (over) {
+        text_centered(TextFormat("SCORE %lu", (unsigned long)w->score), 216, 24, TEXT_MAIN, width);
+    } else {
+        text_centered("Drag to steer the boat.", 214, 20, TEXT_MAIN, width);
+        text_centered("Keep your skier clear!", 240, 20, TEXT_MAIN, width);
+    }
+    if (w->best > 0) {
+        text_centered(TextFormat("BEST %lu", (unsigned long)w->best), 276, 20, TEXT_ACCENT, width);
+    }
+    if ((w->tick / 15U) % 2U == 0U) {
+        text_centered(over ? "TAP TO RIDE AGAIN" : "TAP TO RIDE", 340, 24, TEXT_MAIN, width);
+    }
+}
+
+void game_view_draw(const app_game_world_t *w, int width, int height)
+{
+    if (!w) {
+        return;
+    }
+    draw_sea(w, width, height);
+    draw_spray(w);
+    const bool card = w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER;
+    if (!card || w->phase == APP_GAME_PHASE_OVER) {
+        draw_actors(w);
+    }
+    if (card) {
+        draw_title_card(w, width, height);
+        return;
+    }
+    draw_hud(w, width);
+    if (w->paused) {
+        DrawRectangle(0, 0, width, height, SHADE);
+        text_centered("PAUSED", height / 2 - 20, 40, TEXT_MAIN, width);
+    }
+}
