@@ -12,6 +12,10 @@ always overrides tilt. The menu's TILT button turns it on or off (on by default)
 If an axis feels reversed, flip `TILT_SIGN_X` or `TILT_SIGN_Y` in `app_game.c`.
 `tests/tilt_steer.json` replays the toggle and tilt in each direction.
 
+The pause button at the top right of the HUD opens a menu: RESUME (re-levels tilt
+to the current grip), TILT ON/OFF and QUIT TO MENU. Menu taps never steer the boat.
+`tests/pause_menu.json` replays the whole pause flow.
+
 Phases: menu -> intro (boat tows the skier in) -> play -> crash (boat speeds off)
 -> intro again, or game over after the last life. Tap to start or ride again.
 The obstacle RNG uses a fixed seed, so replays are deterministic.

@@ -253,7 +253,7 @@ static float tilt_axis(float offset_g)
 static void steer_boat(app_game_handle_t g)
 {
     app_game_world_t *w = &g->world;
-    if (g->pointer_down) {
+    if (g->pointer_down && !g->press_latched) {
         /* Touch wins: a damped spring toward the finger. */
         const float ax = STEER_STIFFNESS * ((float)g->pointer_x - w->boat.x);
         const float ay = STEER_STIFFNESS * ((float)g->pointer_y - TOUCH_OFFSET_Y - w->boat.y);
@@ -449,6 +449,31 @@ void app_game_set_paused(app_game_handle_t game, bool paused)
     }
 }
 
+static bool inside(int32_t x, int32_t y, int32_t bx, int32_t by, int32_t bw, int32_t bh)
+{
+    return x >= bx && x < bx + bw && y >= by && y < by + bh;
+}
+
+/* Pause menu: Resume re-levels tilt to the current grip, Tilt toggles steering,
+ * Quit returns to the title screen. Every press here is latched so it never steers. */
+static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
+{
+    const int32_t bx = APP_GAME_MENU_BUTTON_X, bw = APP_GAME_MENU_BUTTON_W, bh = APP_GAME_MENU_BUTTON_H;
+    game->press_latched = true;
+    if (inside(x, y, bx, APP_GAME_MENU_RESUME_Y, bw, bh)) {
+        game->tilt_zero_x = game->tilt_x;
+        game->tilt_zero_y = game->tilt_y;
+        game->world.paused = false;
+    } else if (inside(x, y, bx, APP_GAME_MENU_TILT_Y, bw, bh)) {
+        game->world.tilt_enabled = !game->world.tilt_enabled;
+    } else if (inside(x, y, bx, APP_GAME_MENU_QUIT_Y, bw, bh)) {
+        if (game->world.score > game->world.best) {
+            game->world.best = game->world.score;
+        }
+        app_game_reset(game);
+    }
+}
+
 void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pressed)
 {
     if (!game) {
@@ -462,17 +487,23 @@ void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pre
     if (!pressed) {
         game->press_latched = false;
     }
-    const app_game_phase_t phase = game->world.phase;
-    if (!new_press || game->world.paused ||
-            (phase != APP_GAME_PHASE_MENU && phase != APP_GAME_PHASE_OVER)) {
+    if (!new_press) {
         return;
     }
-    const bool on_toggle = x >= APP_GAME_TILT_BUTTON_X && x < APP_GAME_TILT_BUTTON_X + APP_GAME_TILT_BUTTON_W &&
-                           y >= APP_GAME_TILT_BUTTON_Y && y < APP_GAME_TILT_BUTTON_Y + APP_GAME_TILT_BUTTON_H;
-    if (on_toggle) {
-        game->world.tilt_enabled = !game->world.tilt_enabled;
-    } else {
-        start_run(game);
+    app_game_world_t *w = &game->world;
+    if (w->paused) {
+        handle_pause_menu(game, x, y);
+    } else if (w->phase == APP_GAME_PHASE_MENU || w->phase == APP_GAME_PHASE_OVER) {
+        if (inside(x, y, APP_GAME_TILT_BUTTON_X, APP_GAME_TILT_BUTTON_Y,
+                   APP_GAME_TILT_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
+            w->tilt_enabled = !w->tilt_enabled;
+        } else {
+            start_run(game);
+        }
+    } else if (inside(x, y, APP_GAME_PAUSE_BUTTON_X, APP_GAME_PAUSE_BUTTON_Y,
+                      APP_GAME_PAUSE_BUTTON_W, APP_GAME_PAUSE_BUTTON_H)) {
+        w->paused = true;
+        game->press_latched = true;   /* This touch must not steer. */
     }
 }
 
