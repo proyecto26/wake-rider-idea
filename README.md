@@ -63,7 +63,7 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 
 A joystick that goes silent keeps its slot for 10 s, so it can reboot and carry on. Holding **SELECT** for 1 s on the title screen, the pause menu or the game over card leaves the slot.
 
-The receiver in `components/pad_rx/` and the packet decoder in `components/app_pad/` are copied unchanged from virtual-joystick-idea at commit `47b2d37` ([PR #20](https://github.com/proyecto26/virtual-joystick-idea/pull/20)). They move to the tag `v0.2.0` once that PR is merged and tagged. `components/pad_rx/pad_rx.sha256` records the copied files and the tests check it.
+The receiver in `components/pad_rx/` and the packet decoder in `components/app_pad/` are copied unchanged from virtual-joystick-idea at tag [`v0.2.0`](https://github.com/proyecto26/virtual-joystick-idea/releases/tag/v0.2.0), the first release with the two-slot receiver. `components/pad_rx/pad_rx.sha256` records the copied files and the tests check it.
 
 ### Rules
 
