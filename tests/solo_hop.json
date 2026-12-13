@@ -1,0 +1,12 @@
+{
+  "pad_rx_script": "tests/pad_rx_scripts/solo_hop.txt",
+  "checkpoints": [
+    {"frames": 16, "expect": {"phase": "intro", "p1": "connected", "hopping": false, "hop_ready": true}},
+    {"frames": 345, "expect": {"phase": "play", "hopping": true, "hops_cleared": 1, "lives": 3}},
+    {"frames": 400, "expect": {"hopping": false, "hop_ready": false, "hops_cleared": 1}},
+    {"frames": 900, "expect": {"phase": "play", "lives": 3, "hops_cleared": 1, "score": 3578}}
+  ],
+  "events": [
+    {"frame": 2, "type": "tap", "track_id": 0, "x": 330, "y": 270}
+  ]
+}

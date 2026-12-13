@@ -206,10 +206,150 @@ static int test_pause_during_crash(void)
     return 0;
 }
 
+/* Tests place hazards directly in the borrowed world: the model reads its
+ * items back from there. Everything else is cleared so random spawns can't
+ * interfere. A hazard with speed 0 sits on the skier for as long as needed. */
+static app_game_world_t *edit(app_game_handle_t g)
+{
+    return (app_game_world_t *)app_game_world(g);
+}
+
+static void place_on_skier(app_game_handle_t g, app_game_item_kind_t kind)
+{
+    app_game_world_t *w = edit(g);
+    for (int i = 0; i < APP_GAME_MAX_ITEMS; ++i) {
+        w->items[i].alive = false;
+    }
+    w->items[0] = (app_game_item_t) {{w->skier.x, w->skier.y + 10.0f}, 0.0f, kind, true, false};
+}
+
+static void tick(app_game_handle_t g, const app_game_pads_t *p, int ticks)
+{
+    for (int i = 0; i < ticks; ++i) {
+        app_game_set_pads(g, p);
+        app_game_update(g);
+    }
+}
+
+/* Start a solo joystick run and tow the skier in, without hopping. */
+static int start_solo_run(app_game_handle_t g)
+{
+    app_game_set_pad_enabled(g, true);
+    const app_game_pads_t a = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, true, false);
+    app_game_set_pads(g, &a);
+    const app_game_world_t *w = app_game_world(g);
+    CHECK(w->phase == APP_GAME_PHASE_INTRO && !w->hopping);   /* A started, didn't hop. */
+    run_while(g, APP_GAME_PHASE_INTRO, 30 * 5);
+    CHECK(w->phase == APP_GAME_PHASE_PLAY && !w->hopping && w->hop_cooldown == 0.0f);
+    return 0;
+}
+
+/* Solo P1's A hops: 0.5 s in the air, then a 3 s cooldown during which A does
+ * nothing. Buoys and fins pass under, score the bonus once and can't hit after
+ * the landing; a rock still hits a hopping skier. */
+static int test_hop(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    CHECK(start_solo_run(g) == 0);
+    const app_game_pads_t idle = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, false, false);
+    const app_game_pads_t a = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, true, false);
+
+    /* A buoy right on the skier's line: hop over it. */
+    place_on_skier(g, APP_GAME_ITEM_BUOY);
+    uint32_t score = w->score;
+    tick(g, &a, 1);
+    CHECK(w->hopping && w->lives == 3 && w->skier_visible);
+    CHECK(w->items[0].alive && w->items[0].cleared && w->hops_cleared == 1);
+    CHECK(w->score >= score + APP_GAME_HOP_BONUS && w->score < score + APP_GAME_HOP_BONUS + 10U);
+    CHECK(w->popups[0].life > 0.0f && w->popups[0].value == APP_GAME_HOP_BONUS);
+    /* Still over it for the rest of the hop and after landing: no second bonus, no hit. */
+    int air = 1;
+    for (; air < 30 && w->hopping; ++air) {
+        tick(g, &idle, 1);
+    }
+    CHECK(air >= 14 && air <= 16);                     /* 0.5 s at 30 Hz. */
+    CHECK(!w->hopping && w->hop_cooldown > 0.9f);
+    score = w->score;
+    tick(g, &idle, 5);
+    CHECK(w->lives == 3 && w->hops_cleared == 1 && w->score < score + 50U);
+
+    /* Cooldown: A does nothing until 3 s after the landing. */
+    tick(g, &a, 1);
+    CHECK(!w->hopping);
+    int cool = 6;
+    for (; cool < 120 && w->hop_cooldown > 0.0f; ++cool) {
+        tick(g, &idle, 1);
+    }
+    CHECK(cool >= 88 && cool <= 93);                   /* About 3 s at 30 Hz. */
+
+    /* A fin passes under too. */
+    place_on_skier(g, APP_GAME_ITEM_FIN);
+    tick(g, &a, 1);
+    CHECK(w->hopping && w->items[0].cleared && w->hops_cleared == 2 && w->lives == 3);
+    tick(g, &idle, 30 * 4);
+    CHECK(!w->hopping && w->hop_cooldown == 0.0f && w->lives == 3);
+
+    /* A rock still hits a hopping skier. */
+    place_on_skier(g, APP_GAME_ITEM_ROCK);
+    edit(g)->items[0].pos.x = w->skier.x + 40.0f;     /* Not touching yet. */
+    tick(g, &a, 1);
+    CHECK(w->hopping);
+    edit(g)->items[0].pos.x = w->skier.x;
+    tick(g, &idle, 1);
+    CHECK(w->phase == APP_GAME_PHASE_CRASH && w->lives == 2 && w->hops_cleared == 2);
+    CHECK(!w->hopping && w->hop_cooldown == 0.0f);   /* The next skier starts ready. */
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* Without a hop a buoy hits as before. */
+static int test_buoy_hits_without_hop(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    CHECK(start_solo_run(g) == 0);
+    place_on_skier(g, APP_GAME_ITEM_BUOY);
+    const app_game_pads_t idle = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, false, false);
+    tick(g, &idle, 1);
+    CHECK(w->phase == APP_GAME_PHASE_CRASH && w->lives == 2 && w->hops_cleared == 0);
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* The A press that resumes from pause doesn't also hop; START and A in the
+ * same tick during a run hop and pause. A during the intro does nothing. */
+static int test_resume_does_not_hop(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    const app_game_pads_t a = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, true, false);
+    const app_game_pads_t start = start_press();
+    app_game_set_pads(g, &a);
+    CHECK(w->phase == APP_GAME_PHASE_INTRO);
+    tick(g, &a, 5);
+    CHECK(w->phase == APP_GAME_PHASE_INTRO && !w->hopping && w->hop_cooldown == 0.0f);
+    run_while(g, APP_GAME_PHASE_INTRO, 30 * 5);
+    app_game_set_pads(g, &start);
+    CHECK(w->paused);
+    tick(g, &a, 1);
+    CHECK(!w->paused && !w->hopping && w->hop_cooldown == 0.0f);
+    app_game_pads_t both = solo(APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, true, true);
+    tick(g, &both, 1);
+    CHECK(w->paused && w->hopping);
+    app_game_destroy(&g);
+    return 0;
+}
+
 int main(void)
 {
     if (test_run_to_game_over() || test_joystick() ||
-            test_pause_during_intro() || test_pause_during_crash()) {
+            test_pause_during_intro() || test_pause_during_crash() ||
+            test_hop() || test_buoy_hits_without_hop() || test_resume_does_not_hop()) {
         return 1;
     }
     printf("ok\n");

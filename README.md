@@ -59,7 +59,7 @@ The angle you hold the board at when a run starts counts as level, and about 20Â
 
 ### Virtual Joystick
 
-Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title screen, the pause menu or the game over card is showing to join as P1; that press only joins. The title screen shows the link status and a dot next to the life rings turns green while P1 is connected. The stick moves the boat in both directions, **A** starts a run or resumes, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt. The radio only starts when PAD is first turned on.
+Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title screen, the pause menu or the game over card is showing to join as P1; that press only joins. The title screen shows the link status and a dot next to the life rings turns green while P1 is connected. The stick moves the boat in both directions, **A** starts a run or resumes, **A** during a run makes the skier hop, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt. The radio only starts when PAD is first turned on.
 
 A joystick that goes silent keeps its slot for 10 s, so it can reboot and carry on. Holding **SELECT** for 1 s on the title screen, the pause menu or the game over card leaves the slot.
 
@@ -70,6 +70,7 @@ The receiver in `components/pad_rx/` and the packet decoder in `components/app_p
 - Only the skier collides. Buoys, rocks and fins drift in from the right, faster in the lower lanes.
 - Each tick scores the skier's lane number, so riding low scores more.
 - Cruising without steering for 1.5 s sends a hazard straight at the skier.
+- With a joystick, **A** makes the skier hop for 0.5 s, then the hop needs 3 s to recharge. Buoys and fins pass under a hopping skier and score 150 each; rocks still hit. The **A** chip in the top bar is yellow when a hop is ready, green in the air, and a ring around it fills during the recharge. The press that starts a run or resumes never also hops.
 - Three hits end the run. The best score is kept until the board restarts.
 
 ---
