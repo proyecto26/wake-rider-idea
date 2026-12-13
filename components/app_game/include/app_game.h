@@ -57,13 +57,15 @@ enum {
     APP_GAME_HOP_BONUS = 150,
 };
 
-/** Menu toggle for tilt steering, in pixels; shared by the model and the view. */
+/** Title-card TILT, PAD and CH buttons, in pixels; shared by the model and the view. */
 enum {
-    APP_GAME_TILT_BUTTON_X = 70,
+    APP_GAME_TILT_BUTTON_X = 56,
     APP_GAME_TILT_BUTTON_Y = 254,
-    APP_GAME_TILT_BUTTON_W = 160,
+    APP_GAME_TILT_BUTTON_W = 134,
     APP_GAME_TILT_BUTTON_H = 36,
-    APP_GAME_PAD_BUTTON_X = 250,      /**< Same row and size as the tilt toggle. */
+    APP_GAME_PAD_BUTTON_X = 200,      /**< Same row and size as the tilt toggle. */
+    APP_GAME_CH_BUTTON_X = 344,       /**< Same row, narrower. */
+    APP_GAME_CH_BUTTON_W = 80,
 };
 
 /** In-game pause button (top-right of the HUD) and pause-menu buttons, in pixels. */
@@ -78,7 +80,15 @@ enum {
     APP_GAME_MENU_RESUME_Y = 150,
     APP_GAME_MENU_TILT_Y = 208,
     APP_GAME_MENU_PAD_Y = 266,
+    APP_GAME_MENU_PAD_W = 142,        /**< PAD shares its row with CH. */
+    APP_GAME_MENU_CH_X = 280,
+    APP_GAME_MENU_CH_W = 70,
     APP_GAME_MENU_QUIT_Y = 324,
+};
+
+/** Wi-Fi channels the CH button cycles through, the same as the joystick's. */
+enum {
+    APP_GAME_DEFAULT_CHANNEL = 1,     /**< 1, then 6, then 11, then 1 again. */
 };
 
 /** Radio state of the joystick receiver (the Virtual Joystick Idea). */
@@ -154,6 +164,7 @@ typedef struct {
     bool skier_visible;
     bool tilt_enabled;          /**< Tilt steers when no finger or controller is used. */
     bool pad_enabled;           /**< PAD setting: listen for an external controller. */
+    uint8_t channel;            /**< CH setting: Wi-Fi channel 1, 6 or 11, kept until restart. */
     app_game_pad_status_t pad_status;   /**< Radio state. */
     app_game_slot_status_t pad_slot[APP_GAME_PLAYERS];  /**< P1, P2. */
     uint8_t steer_player;       /**< Player whose stick steers now: 1, 2, or 0 for none. */
@@ -212,6 +223,9 @@ void app_game_set_pads(app_game_handle_t handle, const app_game_pads_t *pads);
 bool app_game_join_open(const app_game_world_t *world);
 /** Turn the PAD setting on or off; the title and pause menus also toggle it. */
 void app_game_set_pad_enabled(app_game_handle_t handle, bool enabled);
+/** Move the CH setting to the next channel: 1, 6, 11, then 1 again. The CH
+ * button on the title and pause menus does the same. NULL is a no-op. */
+void app_game_next_channel(app_game_handle_t handle);
 /** Advance one fixed tick unless paused. NULL is a no-op; no rendering. */
 void app_game_update(app_game_handle_t handle);
 /** Borrow the world for drawing or inspection; NULL handle returns NULL. */

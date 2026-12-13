@@ -1,0 +1,18 @@
+{
+  "checkpoints": [
+    {"frames": 20, "expect": {"phase": "menu", "pad": true, "tilt": true, "channel": 11}},
+    {"frames": 85, "expect": {"paused": true, "pad": true, "channel": 1}},
+    {"frames": 120, "expect": {"phase": "menu", "paused": false, "pad": true, "tilt": true, "channel": 6}}
+  ],
+  "events": [
+    {"frame": 0, "type": "imu", "x": 0.0, "y": 0.0, "z": 1.0},
+    {"frame": 3, "type": "tap", "track_id": 0, "x": 384, "y": 272},
+    {"frame": 6, "type": "tap", "track_id": 0, "x": 384, "y": 272},
+    {"frame": 9, "type": "tap", "track_id": 0, "x": 300, "y": 272},
+    {"frame": 30, "type": "tap", "track_id": 0, "x": 240, "y": 400},
+    {"frame": 70, "type": "tap", "track_id": 0, "x": 390, "y": 28},
+    {"frame": 80, "type": "tap", "track_id": 0, "x": 315, "y": 288},
+    {"frame": 90, "type": "tap", "track_id": 0, "x": 240, "y": 346},
+    {"frame": 100, "type": "tap", "track_id": 0, "x": 384, "y": 272}
+  ]
+}

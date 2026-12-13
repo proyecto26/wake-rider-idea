@@ -490,6 +490,7 @@ app_game_err_t app_game_create(const app_game_config_t *config, app_game_handle_
     game->world.water_top = WATER_TOP;
     game->world.lane_height = LANE_HEIGHT;
     game->world.tilt_enabled = true;
+    game->world.channel = APP_GAME_DEFAULT_CHANNEL;
     app_game_reset(game);
     *ret_handle = game;
     return APP_GAME_OK;
@@ -545,7 +546,7 @@ static bool inside(int32_t x, int32_t y, int32_t bx, int32_t by, int32_t bw, int
 }
 
 /* Pause menu: Resume re-levels tilt to the current grip, Tilt toggles steering,
- * Quit returns to the title screen. Every press here is latched so it never steers. */
+ * PAD and CH share a row, Quit returns to the title screen. Every press here is latched so it never steers. */
 static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
 {
     const int32_t bx = APP_GAME_MENU_BUTTON_X, bw = APP_GAME_MENU_BUTTON_W, bh = APP_GAME_MENU_BUTTON_H;
@@ -556,8 +557,10 @@ static void handle_pause_menu(app_game_handle_t game, int32_t x, int32_t y)
         game->world.paused = false;
     } else if (inside(x, y, bx, APP_GAME_MENU_TILT_Y, bw, bh)) {
         game->world.tilt_enabled = !game->world.tilt_enabled;
-    } else if (inside(x, y, bx, APP_GAME_MENU_PAD_Y, bw, bh)) {
+    } else if (inside(x, y, bx, APP_GAME_MENU_PAD_Y, APP_GAME_MENU_PAD_W, bh)) {
         app_game_set_pad_enabled(game, !game->world.pad_enabled);
+    } else if (inside(x, y, APP_GAME_MENU_CH_X, APP_GAME_MENU_PAD_Y, APP_GAME_MENU_CH_W, bh)) {
+        app_game_next_channel(game);
     } else if (inside(x, y, bx, APP_GAME_MENU_QUIT_Y, bw, bh)) {
         if (game->world.score > game->world.best) {
             game->world.best = game->world.score;
@@ -592,6 +595,9 @@ void app_game_set_pointer(app_game_handle_t game, int32_t x, int32_t y, bool pre
         } else if (inside(x, y, APP_GAME_PAD_BUTTON_X, APP_GAME_TILT_BUTTON_Y,
                           APP_GAME_TILT_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
             app_game_set_pad_enabled(game, !w->pad_enabled);
+        } else if (inside(x, y, APP_GAME_CH_BUTTON_X, APP_GAME_TILT_BUTTON_Y,
+                          APP_GAME_CH_BUTTON_W, APP_GAME_TILT_BUTTON_H)) {
+            app_game_next_channel(game);
         } else {
             start_run(game);
         }
@@ -615,6 +621,15 @@ void app_game_set_tilt_enabled(app_game_handle_t game, bool enabled)
     if (game) {
         game->world.tilt_enabled = enabled;
     }
+}
+
+void app_game_next_channel(app_game_handle_t game)
+{
+    if (!game) {
+        return;
+    }
+    const uint8_t ch = game->world.channel;
+    game->world.channel = ch == 1U ? 6U : (ch == 6U ? 11U : 1U);
 }
 
 void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
