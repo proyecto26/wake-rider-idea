@@ -77,7 +77,7 @@ During a run a **P1** tag rides on the boat and a **P2** tag on the skier, and t
 
 A joystick that goes silent keeps its slot for 10 s, so it can reboot and carry on. Holding **SELECT** for 1 s on the title screen, the pause menu or the game over card leaves the slot.
 
-The receiver in `components/pad_rx/` and the packet decoder in `components/app_pad/` are copied unchanged from virtual-joystick-idea at commit [`f66750a`](https://github.com/proyecto26/virtual-joystick-idea/commit/f66750a), the first with the channel setting (`pad_rx_set_channel`). It moves to tag `v0.3.0` once that release is tagged. `components/pad_rx/pad_rx.sha256` records the copied files and the tests check it.
+The receiver in `components/pad_rx/` and the packet decoder in `components/app_pad/` are copied unchanged from virtual-joystick-idea at tag [`v0.3.0`](https://github.com/proyecto26/virtual-joystick-idea/releases/tag/v0.3.0), the first with the channel setting (`pad_rx_set_channel`). `components/pad_rx/pad_rx.sha256` records the copied files and the tests check it.
 
 ### Rules
 
