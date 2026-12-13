@@ -61,6 +61,17 @@ The angle you hold the board at when a run starts counts as level, and about 20Â
 
 Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title screen, the pause menu or the game over card is showing to join as P1; that press only joins. The title screen shows the link status and a dot next to the life rings turns green while P1 is connected. The stick moves the boat in both directions, **A** starts a run or resumes, **A** during a run makes the skier hop, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt. The radio only starts when PAD is first turned on.
 
+### Two joysticks
+
+Two people can share a run: P1 drives the boat and P2 helps the skier hop.
+
+1. Turn **PAD** on. Under the title card each slot shows as empty, connected or reconnecting, and the line below says which role the next **A** press claims.
+2. P1 presses **A** to join as the driver, then P2 presses **A** on a second joystick to join as the skier. The card confirms each join. Those presses only join; a third joystick is ignored.
+3. **A** from either joystick starts the run. P1's stick steers the boat and P2's **A** makes the skier hop. P1's **A** doesn't hop and P2's stick doesn't steer.
+4. **START** from either joystick, or the pause button, pauses and resumes. **A** from either joystick also resumes, and that press doesn't hop.
+
+During a run a **P1** tag rides on the boat and a **P2** tag on the skier, and two dots in the top bar show each joystick's link. If one player's joystick is silent for more than 1 s, the other player takes over that role until it comes back: P1's **A** hops while P2 is gone, and P2's stick steers while P1 is gone. Playing alone, P1 does both.
+
 A joystick that goes silent keeps its slot for 10 s, so it can reboot and carry on. Holding **SELECT** for 1 s on the title screen, the pause menu or the game over card leaves the slot.
 
 The receiver in `components/pad_rx/` and the packet decoder in `components/app_pad/` are copied unchanged from virtual-joystick-idea at tag [`v0.2.0`](https://github.com/proyecto26/virtual-joystick-idea/releases/tag/v0.2.0), the first release with the two-slot receiver. `components/pad_rx/pad_rx.sha256` records the copied files and the tests check it.
@@ -83,11 +94,11 @@ python3 projects/wake_rider/tests/run_tests.py          # everything
 python3 projects/wake_rider/tests/run_tests.py --unit   # unit tests and the receiver manifest only
 ```
 
-- `tests/model_test.c`: rules, a full run to game over, joystick mapping and priorities, pausing in every phase.
+- `tests/model_test.c`: rules, a full run to game over, joystick mapping and priorities, pausing in every phase, the hop (buoys and fins cleared, rocks still hit, cooldown, bonus once), the two-player roles and their handover, START from both players in one tick, and presses that start or resume without hopping.
 - `tests/pad_rx_test.c`: the vendored receiver core for the cases the game relies on (joining, the consumed join press, capacity, reconnecting). The receiver's full suite lives in virtual-joystick-idea.
 - `tests/pad_packet_test.c`: the packet decoder against the Virtual Joystick README example and its rejection paths.
 - `components/pad_rx/pad_rx.sha256`: the vendored receiver files must match it.
-- `tests/*.json`: simulator replays with checkpoints. A replay with `pad_rx_script` also replays joystick packets from `tests/pad_rx_scripts/` (format in `components/pad_rx/README.md`).
+- `tests/*.json`: simulator replays with checkpoints. A replay with `pad_rx_script` also replays joystick packets from `tests/pad_rx_scripts/` (format in `components/pad_rx/README.md`). `two_players.json` has two joysticks join while a third is ignored, P2 hop a buoy, P2 reboot and get its slot back, and P2 steer while P1 is silent.
 
 To watch one replay:
 

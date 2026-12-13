@@ -82,6 +82,8 @@ struct app_game {
     float tilt_zero_x, tilt_zero_y;
     float pad_x, pad_y;          /* Steering stick, -1..1, screen axes (y down). */
     bool pad_steers;             /* A connected joystick owns the steering this tick. */
+    int32_t silent_ms[APP_GAME_PLAYERS];  /* How long each slot has been reconnecting. */
+    int32_t notice_ms;           /* Time left on the join confirmation. */
     int32_t hop_ms;              /* Air time left; 0 on the water. */
     int32_t hop_cooldown_ms;     /* Time until the next hop; counts after landing. */
 };
@@ -419,7 +421,7 @@ static void update_items(app_game_handle_t g)
             item->cleared = true;
             w->score += APP_GAME_HOP_BONUS;
             ++w->hops_cleared;
-            add_popup(g, (app_game_point_t) {item->pos.x, w->skier.y - 44.0f}, APP_GAME_HOP_BONUS);
+            add_popup(g, (app_game_point_t) {w->skier.x + 40.0f, w->skier.y - 40.0f}, APP_GAME_HOP_BONUS);
         } else {
             item->alive = false;
             lose_skier(g);
@@ -624,6 +626,10 @@ void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
     if (!enabled) {
         game->world.pad_status = APP_GAME_PAD_OFF;
         memset(game->world.pad_slot, 0, sizeof(game->world.pad_slot));
+        memset(game->silent_ms, 0, sizeof(game->silent_ms));
+        game->world.steer_player = game->world.hop_player = game->world.joined_player = 0;
+        game->world.join_notice = 0.0f;
+        game->notice_ms = 0;
         game->pad_x = game->pad_y = 0.0f;
         game->pad_steers = false;
     }
@@ -632,7 +638,7 @@ void app_game_set_pad_enabled(app_game_handle_t game, bool enabled)
 /* Presses of one tick, resolved against the phase at the start of the tick:
  * on a card A starts a run; while paused A or START resumes; during a run
  * START pauses and A hops. A press that starts or resumes never also hops. */
-static void resolve_buttons(app_game_handle_t game, bool a_pressed, bool start_pressed)
+static void resolve_buttons(app_game_handle_t game, bool a_pressed, bool hop_pressed, bool start_pressed)
 {
     app_game_world_t *w = &game->world;
     if (w->paused) {
@@ -649,7 +655,7 @@ static void resolve_buttons(app_game_handle_t game, bool a_pressed, bool start_p
         }
         return;
     }
-    if (a_pressed) {
+    if (hop_pressed) {
         (void)try_hop(game);
     }
     if (start_pressed) {
@@ -657,26 +663,73 @@ static void resolve_buttons(app_game_handle_t game, bool a_pressed, bool start_p
     }
 }
 
+/* A player holds a role while connected and for a short silence after. */
+static bool holds_role(const struct app_game *game, const app_game_pad_t *slot, int index)
+{
+    return slot[index].status == APP_GAME_SLOT_CONNECTED ||
+           (slot[index].status == APP_GAME_SLOT_RECONNECTING && game->silent_ms[index] <= APP_GAME_HANDOVER_MS);
+}
+
+static void track_slots(app_game_handle_t game, const app_game_pads_t *pads, int32_t step_ms)
+{
+    app_game_world_t *w = &game->world;
+    game->notice_ms = game->notice_ms > step_ms ? game->notice_ms - step_ms : 0;
+    if (game->notice_ms == 0) {
+        w->joined_player = 0;
+    }
+    for (int i = 0; i < APP_GAME_PLAYERS; ++i) {
+        const app_game_slot_status_t now = pads->slot[i].status;
+        if (now == APP_GAME_SLOT_CONNECTED && w->pad_slot[i] == APP_GAME_SLOT_EMPTY) {
+            w->joined_player = (uint8_t)(i + 1);
+            game->notice_ms = APP_GAME_JOIN_NOTICE_MS;
+        }
+        game->silent_ms[i] = now == APP_GAME_SLOT_RECONNECTING ? game->silent_ms[i] + step_ms : 0;
+        w->pad_slot[i] = now;
+    }
+    w->join_notice = (float)game->notice_ms / (float)APP_GAME_JOIN_NOTICE_MS;
+}
+
 /* The receiver reports each press once (also one that came and went between
  * two ticks) and never reports a held button as a new press after a silence,
- * so presses are used as they come. */
+ * so presses are used as they come. Everything is decided here, once per tick. */
 void app_game_set_pads(app_game_handle_t game, const app_game_pads_t *pads)
 {
     if (!game || !pads || !game->world.pad_enabled) {
         return;
     }
     app_game_world_t *w = &game->world;
+    const app_game_pad_t *slot = pads->slot;
     w->pad_status = pads->radio;
+    track_slots(game, pads, (int32_t)(1000U / game->config.tick_hz));
+
+    /* Steering: P1, or P2 once P1 has been gone for the handover time. Hop:
+     * P2, or P1 while P2 is absent or has been gone that long. */
+    int steer = -1, hop = -1;
+    if (slot[0].status == APP_GAME_SLOT_CONNECTED) {
+        steer = 0;
+    } else if (!holds_role(game, slot, 0) && slot[1].status == APP_GAME_SLOT_CONNECTED) {
+        steer = 1;
+    }
+    if (holds_role(game, slot, 1)) {
+        hop = 1;
+    } else if (holds_role(game, slot, 0)) {
+        hop = 0;
+    }
+    w->steer_player = (uint8_t)(steer + 1);
+    w->hop_player = (uint8_t)(hop + 1);
+    game->pad_steers = steer >= 0;
+    game->pad_x = game->pad_steers ? slot[steer].x : 0.0f;
+    game->pad_y = game->pad_steers ? -slot[steer].y : 0.0f;   /* Stick up moves the boat up the screen. */
+
+    bool a_any = false, start_any = false;
     for (int i = 0; i < APP_GAME_PLAYERS; ++i) {
-        w->pad_slot[i] = pads->slot[i].status;
+        if (slot[i].status == APP_GAME_SLOT_CONNECTED) {
+            a_any = a_any || slot[i].a_pressed;
+            start_any = start_any || slot[i].start_pressed;
+        }
     }
-    const app_game_pad_t *p1 = &pads->slot[0];
-    game->pad_steers = p1->status == APP_GAME_SLOT_CONNECTED;
-    game->pad_x = game->pad_steers ? p1->x : 0.0f;
-    game->pad_y = game->pad_steers ? -p1->y : 0.0f;   /* Stick up moves the boat up the screen. */
-    if (game->pad_steers) {
-        resolve_buttons(game, p1->a_pressed, p1->start_pressed);
-    }
+    const bool hop_pressed = hop >= 0 && slot[hop].status == APP_GAME_SLOT_CONNECTED && slot[hop].a_pressed;
+    resolve_buttons(game, a_any, hop_pressed, start_any);
 }
 
 bool app_game_join_open(const app_game_world_t *w)

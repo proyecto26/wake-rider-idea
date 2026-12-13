@@ -345,11 +345,189 @@ static int test_resume_does_not_hop(void)
     return 0;
 }
 
+/* Both players: P1 with stick (x, y) and presses, P2 likewise. */
+static app_game_pads_t duo(app_game_pad_t p1, app_game_pad_t p2)
+{
+    app_game_pads_t p = {.radio = APP_GAME_PAD_WAITING};
+    p.slot[0] = p1;
+    p.slot[1] = p2;
+    return p;
+}
+
+static const app_game_pad_t ON = {APP_GAME_SLOT_CONNECTED, 0.0f, 0.0f, false, false};
+static const app_game_pad_t LOST = {APP_GAME_SLOT_RECONNECTING, 0.0f, 0.0f, false, false};
+
+static app_game_pad_t with(app_game_pad_t pad, float x, float y, bool a, bool start)
+{
+    pad.x = x;
+    pad.y = y;
+    pad.a_pressed = a;
+    pad.start_pressed = start;
+    return pad;
+}
+
+/* Two players on the title: P2's A starts the run (shared), without hopping,
+ * and both pressing A in one tick starts it once. */
+static int start_duo_run(app_game_handle_t g)
+{
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    app_game_pads_t p = duo(ON, ON);
+    app_game_set_pads(g, &p);
+    CHECK(w->joined_player == 2 && w->join_notice > 0.99f);   /* Both joined; P2 confirmed last. */
+    p = duo(with(ON, 0, 0, true, false), with(ON, 0, 0, true, false));
+    app_game_set_pads(g, &p);
+    CHECK(w->phase == APP_GAME_PHASE_INTRO && w->lives == 3 && !w->hopping);
+    run_while(g, APP_GAME_PHASE_INTRO, 30 * 5);
+    CHECK(w->phase == APP_GAME_PHASE_PLAY && !w->hopping);
+    CHECK(w->steer_player == 1 && w->hop_player == 2);
+    return 0;
+}
+
+/* P1 steers and P2 hops. P1's A doesn't hop and P2's stick doesn't steer. */
+static int test_two_player_roles(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    CHECK(start_duo_run(g) == 0);
+    const float x0 = w->boat.x, y0 = w->boat.y;
+    app_game_pads_t p = duo(ON, with(ON, 1.0f, 1.0f, false, false));
+    tick(g, &p, 15);
+    CHECK(fabsf(w->boat.x - x0) < 1.0f && fabsf(w->boat.y - y0) < 1.0f);
+    p = duo(with(ON, 1.0f, 0.0f, false, false), ON);
+    tick(g, &p, 15);
+    CHECK(w->boat.x > x0 + 20.0f);
+    p = duo(with(ON, 0, 0, true, false), ON);
+    tick(g, &p, 1);
+    CHECK(!w->hopping);
+    p = duo(ON, with(ON, 0, 0, true, false));
+    tick(g, &p, 1);
+    CHECK(w->hopping);
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* A silent player keeps a role for 1 s, then the other player takes it until
+ * they are back. */
+static int test_role_fallback(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    CHECK(start_duo_run(g) == 0);
+
+    /* P2 silent for half a second: P1's A still doesn't hop. */
+    app_game_pads_t p = duo(ON, LOST);
+    tick(g, &p, 15);
+    CHECK(w->hop_player == 2);
+    p = duo(with(ON, 0, 0, true, false), LOST);
+    tick(g, &p, 1);
+    CHECK(!w->hopping);
+    /* Past 1 s P1's A hops; when P2 is back the hop is P2's again. */
+    p = duo(ON, LOST);
+    tick(g, &p, 15);
+    CHECK(w->hop_player == 1 && w->steer_player == 1);
+    p = duo(with(ON, 0, 0, true, false), LOST);
+    tick(g, &p, 1);
+    CHECK(w->hopping);
+    p = duo(ON, ON);
+    tick(g, &p, 1);
+    CHECK(w->hop_player == 2);
+
+    /* P1 silent: nobody steers for 1 s, then P2's stick steers; P2 keeps the
+     * hop. When P1 is back P1 steers again. */
+    tick(g, &p, 30 * 4);                               /* Let the hop recharge. */
+    p = duo(LOST, with(ON, 0.0f, 1.0f, false, false));
+    tick(g, &p, 15);
+    CHECK(w->steer_player == 0 && w->hop_player == 2);
+    const float y0 = w->boat.y;
+    tick(g, &p, 20);
+    CHECK(w->steer_player == 2 && w->boat.y < y0 - 20.0f);
+    p = duo(LOST, with(ON, 0, 1.0f, true, false));
+    tick(g, &p, 1);
+    CHECK(w->hopping);
+    p = duo(with(ON, 0.0f, -1.0f, false, false), with(ON, 0.0f, 1.0f, false, false));
+    const float y1 = w->boat.y;
+    tick(g, &p, 15);
+    CHECK(w->steer_player == 1 && w->boat.y > y1 + 20.0f);
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* START from both players in one tick pauses once, and resumes once. The A
+ * press that resumes doesn't hop, whoever presses it. */
+static int test_simultaneous_start(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    CHECK(start_duo_run(g) == 0);
+    app_game_pads_t p = duo(with(ON, 0, 0, false, true), with(ON, 0, 0, false, true));
+    tick(g, &p, 1);
+    CHECK(w->paused);
+    tick(g, &p, 1);
+    CHECK(!w->paused);
+    p = duo(with(ON, 0, 0, false, true), ON);
+    tick(g, &p, 1);
+    CHECK(w->paused);
+    p = duo(ON, with(ON, 0, 0, true, false));
+    tick(g, &p, 1);
+    CHECK(!w->paused && !w->hopping);
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* A player who only presses buttons never steers: with P1 briefly silent,
+ * P2's centered stick doesn't hold the boat and tilt keeps steering. */
+static int test_buttons_only_never_steer(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_tilt(g, 0.0f, 0.0f);
+    CHECK(start_duo_run(g) == 0);
+    app_game_set_tilt(g, 0.0f, 0.45f);                 /* Tilted toward the player. */
+    const float y0 = w->boat.y;
+    app_game_pads_t p = duo(LOST, with(ON, 0, 0, true, false));
+    tick(g, &p, 1);
+    p = duo(LOST, ON);
+    tick(g, &p, 14);
+    CHECK(w->steer_player == 0 && w->boat.y > y0 + 20.0f);
+    app_game_destroy(&g);
+    return 0;
+}
+
+/* The join confirmation names the player and fades after 2.5 s. */
+static int test_join_notice(void)
+{
+    app_game_handle_t g = NULL;
+    CHECK(app_game_create(&CONFIG, &g) == APP_GAME_OK);
+    const app_game_world_t *w = app_game_world(g);
+    app_game_set_pad_enabled(g, true);
+    app_game_pads_t p = solo(APP_GAME_SLOT_CONNECTED, 0, 0, false, false);
+    app_game_set_pads(g, &p);
+    CHECK(w->joined_player == 1 && w->steer_player == 1 && w->hop_player == 1);
+    for (int i = 0; i < 75; ++i) {                     /* 2.5 s is 75.8 ticks at 30 Hz. */
+        app_game_set_pads(g, &p);
+    }
+    CHECK(w->joined_player == 1 && w->join_notice > 0.0f);
+    app_game_set_pads(g, &p);
+    CHECK(w->joined_player == 0 && w->join_notice == 0.0f);
+    p = duo(ON, ON);
+    app_game_set_pads(g, &p);
+    CHECK(w->joined_player == 2);
+    app_game_destroy(&g);
+    return 0;
+}
+
 int main(void)
 {
     if (test_run_to_game_over() || test_joystick() ||
             test_pause_during_intro() || test_pause_during_crash() ||
-            test_hop() || test_buoy_hits_without_hop() || test_resume_does_not_hop()) {
+            test_hop() || test_buoy_hits_without_hop() || test_resume_does_not_hop() ||
+            test_two_player_roles() || test_role_fallback() || test_simultaneous_start() ||
+            test_buttons_only_never_steer() || test_join_notice()) {
         return 1;
     }
     printf("ok\n");

@@ -14,8 +14,12 @@
 #define CARD_H           300
 #define PANEL_Y          90
 #define PANEL_H          300
-/* Joystick indicator, left of the three life rings. */
-#define PAD_DOT_X        (APP_GAME_PAUSE_BUTTON_X - 18 - 3 * 22 - 4)
+/* Joystick dots for P1 and P2, left of the three life rings. */
+#define PAD_DOT_X        (APP_GAME_PAUSE_BUTTON_X - 18 - 3 * 22 - 26)
+#define PAD_DOT_STEP     20
+/* Player slots under the title card and the pause panel. */
+#define SLOTS_Y          398
+#define SLOTS_H          74
 /* Hop control in the HUD: an A chip with a ring that fills during the cooldown. */
 #define HOP_X            222
 #define HOP_Y            28
@@ -45,6 +49,8 @@ static const Color TEXT_ACCENT = {255, 208, 64, 255};
 static const Color SHADE       = {0, 0, 0, 140};
 static const Color PAD_ON      = {80, 220, 120, 255};
 static const Color WATER_SHADE = {4, 30, 56, 255};
+static const Color P1_COLOR    = {255, 208, 64, 255};
+static const Color P2_COLOR    = {110, 200, 255, 255};
 
 typedef enum { DRAW_ITEM, DRAW_BOAT, DRAW_SKIER } drawable_kind_t;
 
@@ -192,6 +198,35 @@ static int collect_drawables(const app_game_world_t *w, drawable_t *out)
     return count;
 }
 
+static Color player_color(int player)
+{
+    return player == 2 ? P2_COLOR : P1_COLOR;
+}
+
+static void draw_tag(int player, int x, int y)
+{
+    const char *text = player == 2 ? "P2" : "P1";
+    const int w = MeasureText(text, 10) + 8;
+    DrawRectangleRounded((Rectangle){(float)(x - w / 2), (float)y, (float)w, 14.0f}, 0.5f, 6, Fade(SKY_TOP, 0.75f));
+    DrawText(text, x - w / 2 + 4, y + 2, 10, player_color(player));
+}
+
+/* In a two-player game, name who drives the boat and who hops the skier. */
+static void draw_player_tags(const app_game_world_t *w)
+{
+    if (!w->pad_enabled || w->pad_slot[1] == APP_GAME_SLOT_EMPTY) {
+        return;
+    }
+    if (w->steer_player) {
+        draw_tag(w->steer_player, (int)w->boat.x + 16, (int)w->boat.y - 34);
+    }
+    if (w->hop_player && w->skier_visible) {
+        draw_tag(w->hop_player, (int)w->skier.x - 6, (int)(w->skier.y - hop_lift(w)) - 36);
+    }
+}
+
+static void draw_drawables(const app_game_world_t *w, const drawable_t *list, int count);
+
 static void draw_actors(const app_game_world_t *w)
 {
     drawable_t list[MAX_DRAWABLES];
@@ -199,6 +234,12 @@ static void draw_actors(const app_game_world_t *w)
     if (w->skier_visible) {
         DrawLine((int)w->boat.x, (int)w->boat.y - 2, (int)w->skier.x, (int)(w->skier.y - hop_lift(w)), ROPE);
     }
+    draw_drawables(w, list, count);
+    draw_player_tags(w);
+}
+
+static void draw_drawables(const app_game_world_t *w, const drawable_t *list, int count)
+{
     for (int i = 0; i < count; ++i) {
         switch (list[i].kind) {
         case DRAW_ITEM: draw_item(list[i].item, w->tick); break;
@@ -231,6 +272,23 @@ static bool any_player(const app_game_world_t *w)
         }
     }
     return false;
+}
+
+/* Green when connected, blinking while reconnecting, an empty ring when free. */
+static void draw_slot_dot(const app_game_world_t *w, int slot, int x, int y, float r)
+{
+    switch (w->pad_slot[slot]) {
+    case APP_GAME_SLOT_CONNECTED:
+        DrawCircle(x, y, r, PAD_ON);
+        break;
+    case APP_GAME_SLOT_RECONNECTING:
+        DrawCircle(x, y, r, Fade(PAD_ON, (w->tick / 8U) % 2U ? 0.25f : 0.6f));
+        break;
+    case APP_GAME_SLOT_EMPTY:
+    default:
+        DrawCircleLines(x, y, r, Fade(TEXT_MAIN, 0.5f));
+        break;
+    }
 }
 
 /* Arc of a ring from `from` to `to` (fractions of a turn, clockwise from the
@@ -278,8 +336,10 @@ static void draw_hud(const app_game_world_t *w, int width)
         DrawRectangle(cx - 2, 34, 4, 4, HULL);
     }
     if (w->pad_enabled) {
-        const bool connected = w->pad_slot[0] == APP_GAME_SLOT_CONNECTED;
-        DrawCircle(PAD_DOT_X, 30, 6.0f, connected ? PAD_ON : Fade(TEXT_MAIN, 0.3f));
+        for (int i = 0; i < APP_GAME_PLAYERS; ++i) {
+            draw_slot_dot(w, i, PAD_DOT_X + i * PAD_DOT_STEP, 24, 5.0f);
+            DrawText(i ? "2" : "1", PAD_DOT_X + i * PAD_DOT_STEP - 2, 33, 10, player_color(i + 1));
+        }
         if (any_player(w)) {
             draw_hop_control(w);
         }
@@ -303,6 +363,8 @@ static void draw_menu_button(int y, const char *label, Color fill, Color ink)
              y + 12, 20, ink);
 }
 
+static void draw_slots(const app_game_world_t *w, int width);
+
 static void draw_pause_menu(const app_game_world_t *w, int width, int height)
 {
     DrawRectangle(0, HUD_HEIGHT, width, height - HUD_HEIGHT, SHADE);
@@ -314,6 +376,7 @@ static void draw_pause_menu(const app_game_world_t *w, int width, int height)
     draw_menu_button(APP_GAME_MENU_PAD_Y, w->pad_enabled ? "PAD: ON" : "PAD: OFF",
                      Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
     draw_menu_button(APP_GAME_MENU_QUIT_Y, "QUIT TO MENU", Fade(HULL, 0.85f), TEXT_MAIN);
+    draw_slots(w, width);
 }
 
 static void draw_toggle(int x, const char *label, bool on)
@@ -328,18 +391,62 @@ static void draw_toggle(int x, const char *label, bool on)
 static const char *pad_status_text(const app_game_world_t *w)
 {
     switch (w->pad_status) {
-    case APP_GAME_PAD_WAITING:
-        switch (w->pad_slot[0]) {
-        case APP_GAME_SLOT_CONNECTED: return "P1 joystick connected";
-        case APP_GAME_SLOT_RECONNECTING: return "P1 joystick reconnecting...";
-        case APP_GAME_SLOT_EMPTY:
-        default: return "Press A on a joystick to join";
-        }
     case APP_GAME_PAD_NO_RADIO: return "Radio unavailable";
     case APP_GAME_PAD_STARTING: return "Starting radio...";
+    case APP_GAME_PAD_WAITING:
     case APP_GAME_PAD_OFF:
     default: return "";
     }
+}
+
+static const char *const ROLE_NAME[APP_GAME_PLAYERS] = {"BOAT", "HOP"};
+
+static const char *slot_text(app_game_slot_status_t status, bool next)
+{
+    switch (status) {
+    case APP_GAME_SLOT_CONNECTED: return "connected";
+    case APP_GAME_SLOT_RECONNECTING: return "reconnecting...";
+    case APP_GAME_SLOT_EMPTY:
+    default: return next ? "press A to join" : "empty";
+    }
+}
+
+/* The line under the slots: a confirmation right after a join, otherwise the
+ * role the next A press claims and how to leave, taking turns. */
+static const char *slots_hint(const app_game_world_t *w, int next)
+{
+    if (w->joined_player == 1) {
+        return w->pad_slot[1] == APP_GAME_SLOT_EMPTY ? "P1 joined: steer, and A hops" : "P1 joined: you drive the boat";
+    }
+    if (w->joined_player == 2) {
+        return "P2 joined: your A hops the skier";
+    }
+    const bool show_leave = next < 0 || (any_player(w) && (w->tick / 60U) % 2U == 1U);
+    if (show_leave) {
+        return "Hold SELECT for 1 s to leave";
+    }
+    return next == 0 ? "A on a joystick joins as P1" : "A on a 2nd joystick joins as P2";
+}
+
+/* Each slot as empty, connected or reconnecting, under the card or panel. */
+static void draw_slots(const app_game_world_t *w, int width)
+{
+    if (!w->pad_enabled || w->pad_status != APP_GAME_PAD_WAITING) {
+        return;
+    }
+    int next = -1;
+    for (int i = APP_GAME_PLAYERS - 1; i >= 0; --i) {
+        next = w->pad_slot[i] == APP_GAME_SLOT_EMPTY ? i : next;
+    }
+    DrawRectangleRounded((Rectangle){40.0f, (float)SLOTS_Y, (float)width - 80.0f, (float)SLOTS_H}, 0.25f, 8,
+                         Fade(SKY_TOP, 0.92f));
+    for (int i = 0; i < APP_GAME_PLAYERS; ++i) {
+        const int x = 64 + i * 190;
+        draw_slot_dot(w, i, x, SLOTS_Y + 16, 7.0f);
+        DrawText(TextFormat("P%d %s", i + 1, ROLE_NAME[i]), x + 14, SLOTS_Y + 6, 20, player_color(i + 1));
+        DrawText(slot_text(w->pad_slot[i], i == next), x + 14, SLOTS_Y + 28, 16, Fade(TEXT_MAIN, 0.85f));
+    }
+    text_centered(slots_hint(w, next), SLOTS_Y + 52, 16, w->joined_player ? PAD_ON : TEXT_MAIN, width);
 }
 
 static void draw_title_card(const app_game_world_t *w, int width, int height)
@@ -360,12 +467,14 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
     draw_toggle(APP_GAME_TILT_BUTTON_X, w->tilt_enabled ? "TILT: ON" : "TILT: OFF", w->tilt_enabled);
     draw_toggle(APP_GAME_PAD_BUTTON_X, w->pad_enabled ? "PAD: ON" : "PAD: OFF", w->pad_enabled);
     if (w->pad_enabled) {
-        text_centered(pad_status_text(w), CARD_Y + 208, 16,
-                      w->pad_slot[0] == APP_GAME_SLOT_CONNECTED ? PAD_ON : TEXT_MAIN, width);
+        text_centered(pad_status_text(w), CARD_Y + 208, 16, TEXT_MAIN, width);
     }
     if ((w->tick / 15U) % 2U == 0U) {
-        text_centered(over ? "TAP TO RIDE AGAIN" : "TAP TO RIDE", CARD_Y + 244, 24, TEXT_MAIN, width);
+        const bool pad = w->pad_enabled && any_player(w);
+        text_centered(over ? (pad ? "TAP OR A TO RIDE AGAIN" : "TAP TO RIDE AGAIN") : (pad ? "TAP OR A TO RIDE" : "TAP TO RIDE"),
+                      CARD_Y + 244, 24, TEXT_MAIN, width);
     }
+    draw_slots(w, width);
 }
 
 void game_view_draw(const app_game_world_t *w, int width, int height)
