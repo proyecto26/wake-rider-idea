@@ -354,13 +354,21 @@ static void draw_hud(const app_game_world_t *w, int width)
     DrawRectangle(bar_x + 3, bar_y, 6, 20, TEXT_MAIN);
 }
 
+static void draw_button(int x, int y, int w, const char *label, Color fill, Color ink)
+{
+    const Rectangle r = {(float)x, (float)y, (float)w, (float)APP_GAME_MENU_BUTTON_H};
+    DrawRectangleRounded(r, 0.5f, 8, fill);
+    DrawText(label, x + (w - MeasureText(label, 20)) / 2, y + 12, 20, ink);
+}
+
 static void draw_menu_button(int y, const char *label, Color fill, Color ink)
 {
-    const Rectangle r = {(float)APP_GAME_MENU_BUTTON_X, (float)y,
-                         (float)APP_GAME_MENU_BUTTON_W, (float)APP_GAME_MENU_BUTTON_H};
-    DrawRectangleRounded(r, 0.5f, 8, fill);
-    DrawText(label, APP_GAME_MENU_BUTTON_X + (APP_GAME_MENU_BUTTON_W - MeasureText(label, 20)) / 2,
-             y + 12, 20, ink);
+    draw_button(APP_GAME_MENU_BUTTON_X, y, APP_GAME_MENU_BUTTON_W, label, fill, ink);
+}
+
+static const char *channel_label(const app_game_world_t *w)
+{
+    return TextFormat("CH %u", (unsigned)w->channel);
 }
 
 static void draw_slots(const app_game_world_t *w, int width);
@@ -373,27 +381,27 @@ static void draw_pause_menu(const app_game_world_t *w, int width, int height)
     draw_menu_button(APP_GAME_MENU_RESUME_Y, "RESUME", TEXT_ACCENT, SKY_TOP);
     draw_menu_button(APP_GAME_MENU_TILT_Y, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
                      Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
-    draw_menu_button(APP_GAME_MENU_PAD_Y, w->pad_enabled ? "PAD: ON" : "PAD: OFF",
-                     Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
+    draw_button(APP_GAME_MENU_BUTTON_X, APP_GAME_MENU_PAD_Y, APP_GAME_MENU_PAD_W,
+                w->pad_enabled ? "PAD: ON" : "PAD: OFF", Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
+    draw_button(APP_GAME_MENU_CH_X, APP_GAME_MENU_PAD_Y, APP_GAME_MENU_CH_W, channel_label(w),
+                Fade(TEXT_MAIN, 0.25f), TEXT_MAIN);
     draw_menu_button(APP_GAME_MENU_QUIT_Y, "QUIT TO MENU", Fade(HULL, 0.85f), TEXT_MAIN);
     draw_slots(w, width);
 }
 
-static void draw_toggle(int x, const char *label, bool on)
+static void draw_toggle(int x, int w, const char *label, bool on)
 {
-    const Rectangle r = {(float)x, (float)APP_GAME_TILT_BUTTON_Y,
-                         (float)APP_GAME_TILT_BUTTON_W, (float)APP_GAME_TILT_BUTTON_H};
+    const Rectangle r = {(float)x, (float)APP_GAME_TILT_BUTTON_Y, (float)w, (float)APP_GAME_TILT_BUTTON_H};
     DrawRectangleRounded(r, 0.5f, 8, on ? TEXT_ACCENT : Fade(TEXT_MAIN, 0.25f));
-    DrawText(label, x + (APP_GAME_TILT_BUTTON_W - MeasureText(label, 20)) / 2,
-             APP_GAME_TILT_BUTTON_Y + 8, 20, on ? SKY_TOP : TEXT_MAIN);
+    DrawText(label, x + (w - MeasureText(label, 20)) / 2, APP_GAME_TILT_BUTTON_Y + 8, 20, on ? SKY_TOP : TEXT_MAIN);
 }
 
 static const char *pad_status_text(const app_game_world_t *w)
 {
     switch (w->pad_status) {
     case APP_GAME_PAD_NO_RADIO: return "Radio unavailable";
-    case APP_GAME_PAD_STARTING: return "Starting radio...";
-    case APP_GAME_PAD_WAITING:
+    case APP_GAME_PAD_STARTING: return TextFormat("Starting radio on CH %u...", (unsigned)w->channel);
+    case APP_GAME_PAD_WAITING: return TextFormat("PAD CH %u", (unsigned)w->channel);
     case APP_GAME_PAD_OFF:
     default: return "";
     }
@@ -464,8 +472,11 @@ static void draw_title_card(const app_game_world_t *w, int width, int height)
     if (w->best > 0) {
         text_centered(TextFormat("BEST %lu", (unsigned long)w->best), CARD_Y + 136, 20, TEXT_ACCENT, width);
     }
-    draw_toggle(APP_GAME_TILT_BUTTON_X, w->tilt_enabled ? "TILT: ON" : "TILT: OFF", w->tilt_enabled);
-    draw_toggle(APP_GAME_PAD_BUTTON_X, w->pad_enabled ? "PAD: ON" : "PAD: OFF", w->pad_enabled);
+    draw_toggle(APP_GAME_TILT_BUTTON_X, APP_GAME_TILT_BUTTON_W, w->tilt_enabled ? "TILT: ON" : "TILT: OFF",
+                w->tilt_enabled);
+    draw_toggle(APP_GAME_PAD_BUTTON_X, APP_GAME_TILT_BUTTON_W, w->pad_enabled ? "PAD: ON" : "PAD: OFF",
+                w->pad_enabled);
+    draw_toggle(APP_GAME_CH_BUTTON_X, APP_GAME_CH_BUTTON_W, channel_label(w), false);
     if (w->pad_enabled) {
         text_centered(pad_status_text(w), CARD_Y + 208, 16, TEXT_MAIN, width);
     }

@@ -11,6 +11,7 @@
 
 typedef struct {
     app_game_handle_t game;
+    uint8_t channel;        /* Last CH setting handed to the receiver; 0 before the first. */
 } host_state_t;
 
 static int initialize(void *value, const char *asset_root)
@@ -82,14 +83,20 @@ static app_game_slot_status_t slot_status(pad_rx_slot_status_t status)
     }
 }
 
-/* Follow the PAD setting, open joining on the title, pause and game over
- * cards, and pass every slot to the model once per tick (also while paused,
- * so START can resume and the receiver reports each press once). */
-static void sync_pads(app_game_handle_t game)
+/* Follow the PAD and CH settings (the channel only when it changes), open
+ * joining on the title, pause and game over cards, and pass every slot to the
+ * model once per tick (also while paused, so START can resume and the receiver
+ * reports each press once). */
+static void sync_pads(host_state_t *state)
 {
+    app_game_handle_t game = state->game;
     const app_game_world_t *world = app_game_world(game);
     if (!world) {
         return;
+    }
+    if (world->channel != state->channel) {
+        pad_rx_set_channel(world->channel);
+        state->channel = world->channel;
     }
     pad_rx_set_enabled(world->pad_enabled);
     pad_rx_set_join_open(app_game_join_open(world));
@@ -110,7 +117,7 @@ static void sync_pads(app_game_handle_t game)
 static void update(void *value)
 {
     host_state_t *state = value;
-    sync_pads(state->game);
+    sync_pads(state);
     app_game_update(state->game);
 }
 
@@ -180,14 +187,14 @@ static int state_json(const void *value, char *output, size_t capacity)
     }
     int size = snprintf(output, capacity,
                         "{\"phase\":\"%s\",\"paused\":%s,\"tick\":%lu,\"score\":%lu,"
-                        "\"best\":%lu,\"lives\":%u,\"tilt\":%s,\"pad\":%s,\"pad_status\":%d,\"p1\":\"%s\",\"p2\":\"%s\",\"items\":%d,\"skier_visible\":%s,"
+                        "\"best\":%lu,\"lives\":%u,\"tilt\":%s,\"pad\":%s,\"channel\":%u,\"pad_status\":%d,\"p1\":\"%s\",\"p2\":\"%s\",\"items\":%d,\"skier_visible\":%s,"
                         "\"hopping\":%s,\"hop_ready\":%s,\"hops_cleared\":%lu,\"steer_player\":%u,\"hop_player\":%u,"
                         "\"boat_x\":%d,\"boat_y\":%d,\"skier_x\":%d,\"skier_y\":%d,"
                         "\"state_hash\":\"%08lx\"}",
                         phase_name(w->phase), w->paused ? "true" : "false",
                         (unsigned long)w->tick, (unsigned long)w->score, (unsigned long)w->best,
                         (unsigned)w->lives, w->tilt_enabled ? "true" : "false",
-                        w->pad_enabled ? "true" : "false", (int)w->pad_status,
+                        w->pad_enabled ? "true" : "false", (unsigned)w->channel, (int)w->pad_status,
                         slot_name(w->pad_slot[0]), slot_name(w->pad_slot[1]), items, w->skier_visible ? "true" : "false",
                         w->hopping ? "true" : "false", !w->hopping && w->hop_cooldown <= 0.0f ? "true" : "false",
                         (unsigned long)w->hops_cleared, (unsigned)w->steer_player, (unsigned)w->hop_player,
