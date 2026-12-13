@@ -59,7 +59,11 @@ The angle you hold the board at when a run starts counts as level, and about 20�
 
 ### Virtual Joystick
 
-Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. The title screen shows the link status and a dot next to the life rings turns green while a joystick is connected. The stick moves the boat in both directions, **A** starts a run or resumes, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt. The radio only starts when PAD is first turned on.
+Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) Idea on a second ESP-Mosaico and turn **PAD** on. Press **A** on the joystick while the title screen, the pause menu or the game over card is showing to join as P1; that press only joins. The title screen shows the link status and a dot next to the life rings turns green while P1 is connected. The stick moves the boat in both directions, **A** starts a run or resumes, and **START** pauses or resumes. A finger wins over the joystick, and the joystick wins over tilt. The radio only starts when PAD is first turned on.
+
+A joystick that goes silent keeps its slot for 10 s, so it can reboot and carry on. Holding **SELECT** for 1 s on the title screen, the pause menu or the game over card leaves the slot.
+
+The receiver in `components/pad_rx/` and the packet decoder in `components/app_pad/` are copied unchanged from virtual-joystick-idea at tag [`v0.2.0`](https://github.com/proyecto26/virtual-joystick-idea/releases/tag/v0.2.0), the first release with the two-slot receiver. `components/pad_rx/pad_rx.sha256` records the copied files and the tests check it.
 
 ### Rules
 
@@ -73,26 +77,25 @@ Run the [Virtual Joystick](https://github.com/proyecto26/virtual-joystick-idea) 
 ## Tests
 
 ```bash
-# Rules: a full run to game over, joystick mapping, priorities, reconnects, pausing in every phase
-cd projects/wake_rider
-mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_game/include \
-   tests/model_test.c components/app_game/app_game.c -lm -o build-test/model_test && build-test/model_test
-# Joystick receiver state machine
-cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include -Icomponents/app_pad_rx \
-   tests/pad_rx_test.c components/app_pad_rx/pad_rx_core.c components/app_pad_rx/pad_packet.c \
-   -o build-test/pad_rx_test && build-test/pad_rx_test
-# Joystick packet decoder
-cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include \
-   tests/pad_packet_test.c components/app_pad_rx/pad_packet.c -o build-test/pad_packet_test && build-test/pad_packet_test
-cd ../..
+# From the workspace root, with the Python environment used for mosaico.py
+python3 projects/wake_rider/tests/run_tests.py          # everything
+python3 projects/wake_rider/tests/run_tests.py --unit   # unit tests and the receiver manifest only
+```
 
-# Recorded replays in the Host simulator (from the workspace root)
+- `tests/model_test.c`: rules, a full run to game over, joystick mapping and priorities, pausing in every phase.
+- `tests/pad_rx_test.c`: the vendored receiver core for the cases the game relies on (joining, the consumed join press, capacity, reconnecting). The receiver's full suite lives in virtual-joystick-idea.
+- `tests/pad_packet_test.c`: the packet decoder against the Virtual Joystick README example and its rejection paths.
+- `components/pad_rx/pad_rx.sha256`: the vendored receiver files must match it.
+- `tests/*.json`: simulator replays with checkpoints. A replay with `pad_rx_script` also replays joystick packets from `tests/pad_rx_scripts/` (format in `components/pad_rx/README.md`).
+
+To watch one replay:
+
+```bash
 python mosaico.py game sim --project projects/wake_rider --headless --frames 2400 \
     --scenario projects/wake_rider/tests/steer_and_crash.json
-python mosaico.py game sim --project projects/wake_rider --headless --frames 200 \
-    --scenario projects/wake_rider/tests/tilt_steer.json
-python mosaico.py game sim --project projects/wake_rider --headless --frames 200 \
-    --scenario projects/wake_rider/tests/pause_menu.json
+PAD_RX_SCRIPT=projects/wake_rider/tests/pad_rx_scripts/solo.txt \
+    python mosaico.py game sim --project projects/wake_rider --headless --frames 200 \
+    --scenario projects/wake_rider/tests/joystick_solo.json
 ```
 
 The RNG uses a fixed seed, so the same inputs always produce the same run.
@@ -110,9 +113,10 @@ wake_rider/
 │   ├── app_game_runtime/          # Engine adapter: input, IMU, joystick, state JSON
 │   │   ├── app_game_runtime.c
 │   │   └── game_view.c            # Vector drawing of the sea, boat, skier and menus
-│   └── app_pad_rx/                # Virtual Joystick receiver (ESP-NOW) and Host stand-in
+│   ├── pad_rx/                    # Virtual Joystick receiver, two slots (vendored, see pad_rx.sha256)
+│   └── app_pad/                   # Virtual Joystick packet decoder (vendored with pad_rx)
 ├── main/game_entry.c              # Selects the game module for the Engine
-├── tests/                         # Unit tests (model, packet decoder) and simulator replays
+├── tests/                         # Unit tests, simulator replays, packet scripts and run_tests.py
 ├── docs/wake_rider.gif
 ├── game.sim.json                  # Sources shared by the Host simulator and firmware
 ├── LICENSE

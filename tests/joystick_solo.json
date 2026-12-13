@@ -1,0 +1,13 @@
+{
+  "pad_rx_script": "tests/pad_rx_scripts/solo.txt",
+  "checkpoints": [
+    {"frames": 10, "expect": {"phase": "menu", "pad": true, "p1": "connected", "p2": "empty"}},
+    {"frames": 16, "expect": {"phase": "intro", "p1": "connected"}},
+    {"frames": 125, "expect": {"phase": "play", "paused": false, "boat_x": 440, "boat_y": 96}},
+    {"frames": 140, "expect": {"phase": "play", "paused": true, "p1": "connected"}},
+    {"frames": 200, "expect": {"phase": "play", "paused": true, "p1": "reconnecting"}}
+  ],
+  "events": [
+    {"frame": 2, "type": "tap", "track_id": 0, "x": 330, "y": 270}
+  ]
+}

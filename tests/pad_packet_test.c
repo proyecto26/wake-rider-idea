@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
-/* Host test for the vendored Virtual Joystick decoder:
- *   mkdir -p build-test && cc -std=c11 -Wall -Wextra -Werror -Icomponents/app_pad_rx/include \
- *      tests/pad_packet_test.c components/app_pad_rx/pad_packet.c -o build-test/pad_packet_test \
- *      && build-test/pad_packet_test */
+/* Host test for the vendored Virtual Joystick decoder (components/app_pad).
+ * tests/run_tests.py builds and runs it. */
 #include <stdio.h>
 #include <string.h>
-#include "pad_packet.h"
+#include "../components/app_pad/include/pad_packet.h"
 
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #cond); return 1; } } while (0)
 

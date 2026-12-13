@@ -1,4 +1,5 @@
 {
+  "checkpoints": [{"frames": 2400, "expect": {"phase": "over", "lives": 0, "score": 7208, "best": 7208}}],
   "events": [
     {"frame": 5, "type": "tap", "track_id": 0, "x": 240, "y": 340},
     {"frame": 40, "type": "pointer", "track_id": 0, "x": 300, "y": 300, "pressed": true},
